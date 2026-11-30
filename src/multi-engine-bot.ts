@@ -2169,12 +2169,15 @@ export class TrailingMasterBot {
                 if (typeof data.customTimeframe === "string" && data.customTimeframe) {
                   p.customTimeframe = data.customTimeframe;
                 }
+                if (typeof data.customMinGainPct === "number" && data.customMinGainPct > 0) {
+                  p.customMinGainPct = data.customMinGainPct;
+                }
                 updatedAny = true;
               }
             }
             if (updatedAny) {
               await this.saveTrailingPositions();
-              console.log(`⚙️ [DASHBOARD SYNC] Parámetros actualizados en ${cleanSym || data.id}: callback=${data.customCallbackPct ?? "-"}% | tf=${data.customTimeframe ?? "-"}`);
+              console.log(`⚙️ [DASHBOARD SYNC] Parámetros actualizados en ${cleanSym || data.id}: callback=${data.customCallbackPct ?? "-"}% | tf=${data.customTimeframe ?? "-"} | minGain=${data.customMinGainPct ?? "-"}%`);
             }
           } else if (data.action === "manual_sell" && data.id) {
             let pos = this.activeTrailingPositions.get(data.id);
@@ -3382,8 +3385,12 @@ export class TrailingMasterBot {
             minGain = Math.max(1.50, pos.customMinGainPct || 1.50);
           } else {
             // ⚡ DÍAS DE SEMANA: Rotación ágil de capital (+0.62% a +0.68%) sin protocolos que estanquen el saldo
-            callback = Math.min(callback, 0.18);
-            minGain = Math.min(minGain, 0.68);
+            if (!pos.customCallbackPct) callback = Math.min(callback, 0.18);
+            if (pos.customMinGainPct && pos.customMinGainPct > 0) {
+              minGain = pos.customMinGainPct;
+            } else {
+              minGain = Math.min(minGain, 0.68);
+            }
           }
 
           // 🕯️ CENTINELA DE MECHA DE RECHAZO, DESCARGA CVD EN CIMA Y ESCUDO ANTI-VENTA TEMPRANA
@@ -5259,58 +5266,130 @@ export class TrailingMasterBot {
         return msg;
       }
 
-      if (cmd === "/menu" || cmd === "menu" || cmd === "/start") {
-        return `📱 <b>CENTRO DE CONTROL MULTI-ESTRATEGIA SPOT</b> 🕹️\n\n` +
-          `<b>⚙️ MOTORES Y ESTRATEGIAS:</b>\n` +
-          `• /estrategias — <i>Panel general y switches de motores</i>\n` +
-          `• /presupuesto — <i>Distribución y USDT por estrategia</i>\n` +
-          `• /asignar — <i>Configurar % (ej: /asignar 40 25 0 35)</i>\n` +
-          `• /monedas — <i>Lista de monedas aceptadas en Supabase DB</i>\n` +
-          `• /agregar_moneda &lt;PAR&gt; [core|meme] — <i>Agregar moneda a la DB sin reiniciar</i>\n` +
-          `• /quitar_moneda &lt;PAR&gt; — <i>Eliminar moneda de la DB al instante</i>\n` +
-          `• /regimen — <i>Diagnóstico de volatilidad y Día Quieto</i>\n` +
-          `• /weekend — <i>Estado y radar de Cazador Weekend</i>\n` +
-          `• /memes — <i>Canasta y radar de Memecoins (Top 5)</i>\n• /callback — <i>Ver y calibrar holgura de salida por moneda</i>\n` +
-          `• /motores — <i>Parámetros técnicos de Trailing Buy/Sell</i>\n\n` +
+      if (cmd === "/menu" || cmd === "menu" || cmd === "/start" || cmd === "/ayuda" || cmd === "ayuda") {
+        return `📱 <b>CENTRO DE COMANDOS DEL AGENTE IA (BINANCE SPOT)</b> 🕹️\n\n` +
+          `🧠 <b>AGENTE IA & TOMA DE DECISIONES:</b>\n` +
+          `• /ai &lt;pregunta&gt; — <i>Consultar al Agente IA (ej: /ai ¿qué opinas?)</i>\n` +
+          `• /decision — <i>Auditoría de decisiones del bot en tiempo real</i>\n` +
+          `• /recomendacion — <i>Recomendación de compra con ranking IA</i>\n` +
+          `• /benchmark — <i>Auditoría IA: Caída vs Cierre del Viernes</i>\n` +
+          `• /estrategia — <i>Régimen de calendario y plan de liquidez</i>\n\n` +
 
-          `<b>🛡️ GESTIÓN DE RIESGO Y RADAR:</b>\n` +
-          `• /stoploss — <i>Ver estado y porcentaje de Stop-Loss</i>\n` +
-          `• /toggle_stoploss — <i>Activar o desactivar Stop-Loss</i>\n` +
-          `• /set_stoploss 4.0 — <i>Fijar porcentaje de corte (ej: /set_stoploss 3.5)</i>\n` +
-          `• /sugerencias — <i>Diagnóstico y recomendaciones Centinela</i>\n` +
-          `• /rechazar — <i>Descartar sugerencia (ej: /rechazar trailing)</i>\n` +
-          `• /timeframe — <i>Ver o cambiar radar de ondas (15m, 1h, 4h)</i>\n\n` +
-          `<b>🔀 INTERRUPTORES (ON / OFF):</b>\n` +
-          `• /toggle_trailing — <i>Switch Cazador Trailing</i>\n` +
-          `• /toggle_dca — <i>Switch Smart DCA (Seguridad)</i>\n` +
-          `• /toggle_grid — <i>Switch Micro-Grid (Rango Lateral)</i>\n` +
-          `• /toggle_weekend — <i>Switch Cazador Weekend (Vie-Dom)</i>\n` +
-          `• /toggle_ia — <i>Silenciar o activar respuestas de Gemini AI</i>\n\n` +
+          `📊 <b>ESTADO Y BALANCE:</b>\n` +
+          `• /posiciones — <i>Posiciones vivas y progreso de Trailing TP</i>\n` +
+          `• /estado — <i>Diagnóstico general y salud operativa del bot</i>\n` +
+          `• /balance — <i>Saldos reales en Binance Spot (USDT y monedas)</i>\n` +
+          `• /reporte — <i>Historial de ganancias netas y Win Rate</i>\n` +
+          `• /radar — <i>Escáner de precios, suelos y RSI en vivo</i>\n\n` +
 
-          `<b>⚡ APROBACIONES INTERACTIVAS:</b>\n` +
-          `• /aprobar — <i>Aprobar compra sugerida pendiente</i>\n` +
-          `• /ignorar — <i>Descartar oportunidad sugerida</i>\n` +
-          `• /aprobar_grid — <i>Activar Micro-Grid en Día Quieto</i>\n` +
-          `• /ignorar_grid — <i>Descartar Micro-Grid y seguir en Trailing</i>\n\n` +
-
-          `<b>📊 DIAGNÓSTICO Y MERCADO EN VIVO:</b>\n` +
-          `• /informe — <i>Diagnóstico completo en tiempo real y PnL</i>\n` +
-          `• /trailing — <i>Posiciones vivas rastreando el pico</i>\n` +
-          `• /cazando — <i>Monedas acechando el piso (Trailing Buy)</i>\n` +
-          `• /radar — <i>Escáner de suelos y RSI en tiempo real</i>\n` +
-          `• /estado — <i>Órdenes vivas y precios meta en Binance</i>\n` +
-          `• /balance — <i>Saldos libres en Binance Spot</i>\n` +
-          `• /reporte — <i>Ganancias reales acumuladas netas (USDT/COP)</i>\n\n` +
-
-          `<b>🤖 MODOS Y OPERACIONES:</b>\n` +
-          `• /modo auto — <i>Activar piloto automático autónomo</i>\n` +
-          `• /modo manual — <i>Modo manual asistido (confirmación previa)</i>\n` +
-          `• /pausa — <i>Pausar todas las compras automáticas</i>\n` +
+          `🎯 <b>OPERACIONES SPOT:</b>\n` +
+          `• /comprar &lt;MONEDA&gt; [MONTO] — <i>Compra manual (ej: /comprar sui 35)</i>\n` +
+          `• /vender &lt;MONEDA&gt; — <i>Vender posición a mercado (ej: /vender eth)</i>\n` +
+          `• /piso &lt;MONEDA&gt; &lt;%&gt; — <i>Fijar candado de ganancia mínima (ej: /piso eth 1.5)</i>\n` +
+          `• /pausa — <i>Pausar compras automáticas</i>\n` +
           `• /reanudar — <i>Reanudar compras automáticas</i>\n` +
-          `• /comprar &lt;MONEDA&gt; — <i>Comprar con Trailing Take Profit</i>\n` +
-          `• /vender &lt;MONEDA&gt; — <i>Vender posición al mercado</i>\n` +
-          `• /ai &lt;PREGUNTA&gt; — <i>Consultar al copiloto Gemini AI</i>\n\n` +
+          `• /menu — <i>Ver este menú de comandos disponibles</i>\n\n` +
           `💡 <i>Toca cualquiera de los enlaces azules para ejecutar al instante.</i>`;
+      }
+
+      if (cmd === "/decision" || cmd === "decision") {
+        const timeInfo = this.getCotTimeInfo();
+        const calRegime = this.get5YearCalendarRegime();
+        const macro = await this.getLiveMacroRegime();
+        const pauseWin = this.isHistoricalPauseWindow();
+        const floorWin = this.isHistoricalFloorWindow();
+        const acc = await this.client.account({ recvWindow: 60000 });
+        const freeUsdt = parseFloat(acc.data.balances.find((b: any) => b.asset === "USDT")?.free || "0");
+        const posCount = this.activeTrailingPositions.size;
+
+        let statusText = "";
+        let actionReason = "";
+        if (pauseWin.paused) {
+          statusText = `⏸️ <b>PAUSA ESTRATÉGICA ACTIVA</b>`;
+          actionReason = `${pauseWin.reason} (Protegiendo capital contra cuchillos cayendo).`;
+        } else if (floorWin.active) {
+          statusText = `🟢 <b>HORA PISO ACTIVA (${floorWin.label})</b>`;
+          actionReason = `El mercado está en ventana horaria de acumulación estadística. Se desbloquea presupuesto para cazar rebotes.`;
+        } else {
+          statusText = `🟡 <b>VIGILANCIA DINÁMICA</b>`;
+          actionReason = `Monitoreando rebotes en soporte con Trailing Buy.`;
+        }
+
+        let posSummary = "";
+        for (const [sym, p] of this.activeTrailingPositions.entries()) {
+          try {
+            const clean = (p.symbol || sym).split("_")[0];
+            const t = await this.client.tickerPrice(clean);
+            const cur = parseFloat(t.data.price);
+            const pnl = (((cur - p.buyPrice) / p.buyPrice) * 100).toFixed(2);
+            posSummary += `• <b>${sym}:</b> Entrada $${fmtPrice(p.buyPrice)} | Actual $${fmtPrice(cur)} (${Number(pnl) >= 0 ? "🟢 +" : "🔴 "}${pnl}%)\n`;
+          } catch {}
+        }
+
+        return `🧭 <b>AUDITORÍA DE DECISIÓN EN VIVO DEL AGENTE IA</b>\n\n` +
+          `• <b>Estado:</b> ${statusText}\n` +
+          `• 🏛️ <b>Régimen:</b> ${calRegime.label}\n` +
+          `• 🌪️ <b>Estrés Macro BTC:</b> ${(macro.btcStressIndex * 100).toFixed(0)}% (${macro.isMacroStorm ? "Tormenta/Corrección" : "Estable"})\n` +
+          `• 💵 <b>Saldo Libre:</b> $${freeUsdt.toFixed(2)} USDT\n` +
+          `• 📦 <b>Posiciones Custodiadas:</b> ${posCount}/8\n` +
+          `${posSummary ? posSummary : "• Sin posiciones activas.\n"}\n` +
+          `🧠 <b>¿Por qué toma esta decisión?</b>\n` +
+          `${actionReason}\n\n` +
+          `🛡️ <i>Regla Suprema: Cero Ventas en Pérdida en Spot. Las posiciones abiertas se liquidan únicamente al tocar Trailing Take Profit en verde.</i>`;
+      }
+
+      if (cmd === "/recomendacion" || cmd === "recomendacion") {
+        const benchData = this.getFridayBenchmarks();
+        const b = (benchData && benchData.benchmarks) ? benchData.benchmarks : {};
+        const syms = ["SUIUSDT", "ETHUSDT", "SOLUSDT", "AVAXUSDT", "NEARUSDT", "BTCUSDT", "PEPEUSDT", "DOGEUSDT"];
+        const tickersRes = await this.client.tickerPrice("", syms);
+        const tickers = tickersRes.data;
+
+        const evaluated: Array<{ sym: string; cur: number; drop: number; upside: number; score: number }> = [];
+        for (const t of tickers) {
+          const cur = parseFloat(t.price);
+          const ref = (b as any)[t.symbol] || cur;
+          const drop = ((cur - ref) / ref) * 100;
+          const upside = ((ref - cur) / cur) * 100;
+          evaluated.push({ sym: t.symbol, cur, drop, upside, score: Math.abs(drop) + (upside > 0 ? upside * 0.5 : 0) });
+        }
+
+        evaluated.sort((x, y) => x.drop - y.drop);
+        const top1 = evaluated[0];
+        const top2 = evaluated[1];
+
+        let msg = `🎯 <b>RECOMENDACIÓN DEL AGENTE IA EN TIEMPO REAL</b>\n\n`;
+        if (top1) {
+          msg += `🥇 <b>Opción #1 Recomendada: ${top1.sym}</b>\n` +
+            `• Precio actual: <b>$${fmtPrice(top1.cur)}</b>\n` +
+            `• Descuento vs Cierre Viernes: <b>${top1.drop.toFixed(2)}%</b>\n` +
+            `• Potencial de rebote (Upside): <b>+${top1.upside.toFixed(2)}%</b>\n` +
+            `• Sugerencia: Moneda con mayor descuento relativo en su canal diario.\n\n`;
+        }
+        if (top2) {
+          msg += `🥈 <b>Opción #2 Alternativa: ${top2.sym}</b>\n` +
+            `• Precio actual: <b>$${fmtPrice(top2.cur)}</b> (Caída: <b>${top2.drop.toFixed(2)}%</b> | Upside: <b>+${top2.upside.toFixed(2)}%</b>)\n\n`;
+        }
+        msg += `💡 <i>Escribe <code>/comprar ${top1 ? top1.sym.replace("USDT","").toLowerCase() : "eth"} [monto]</code> para ejecutar la compra con Trailing automático.</i>`;
+        return msg;
+      }
+
+      if (cmd === "/estrategia" || cmd === "estrategia") {
+        const calRegime = this.get5YearCalendarRegime();
+        const { dayStr, hour } = this.getCotTimeInfo();
+        const acc = await this.client.account({ recvWindow: 60000 });
+        const freeUsdt = parseFloat(acc.data.balances.find((b: any) => b.asset === "USDT")?.free || "0");
+        const plan = this.getSessionLiquidityPlan(freeUsdt);
+
+        return `🏛️ <b>ESTRATEGIA CUANTITATIVA Y CALENDARIO MULTIANUAL</b> 📅\n\n` +
+          `• <b>Día y Hora:</b> ${dayStr} ${hour}:00 COT\n` +
+          `• 📅 <b>Ciclo Calendario:</b> ${calRegime.label}\n` +
+          `• 💼 <b>Sesión de Liquidez:</b> ${plan.sessionTitle}\n` +
+          `• 💧 <b>Presupuesto Libre:</b> $${freeUsdt.toFixed(2)} USDT (Gastable: $${plan.spendableUsdt.toFixed(2)} | Reserva: $${plan.reservedUsdt.toFixed(2)})\n\n` +
+          `<b>🛡️ REGLAS DE ORO DEL SISTEMA:</b>\n` +
+          `1. <b>Cero Ventas en Pérdida:</b> En Spot no hay liquidación de margen. El bot jamás vende en rojo; espera el rebote o promedia en soporte.\n` +
+          `2. <b>Trailing Take Profit Dinámico:</b> No corta ganancias temprano; persigue el punto más alto de cada ola antes de cerrar.\n` +
+          `3. <b>Filtro de Drenaje:</b> Se abstiene de atrapar cuchillos cayendo durante las purgas horarias conocidas (09:00-11:30 AM COT).`;
       }
 
       if (cmd === "/estrategias" || cmd === "estrategias") {
@@ -5883,7 +5962,7 @@ export class TrailingMasterBot {
         return await this.buildBuyWatchReport();
       }
 
-      if (cmd === "/informe" || cmd === "informe" || cmd === "/trailing" || cmd === "trailing") {
+      if (cmd === "/posiciones" || cmd === "posiciones" || cmd === "/informe" || cmd === "informe" || cmd === "/trailing" || cmd === "trailing") {
         const acc = await this.client.account({ recvWindow: 60000 });
         const usdt = parseFloat(acc.data.balances.find((b: any) => b.asset === "USDT")?.free || "0");
 

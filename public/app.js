@@ -284,6 +284,25 @@
         </div>
       </div>
 
+      <!-- Control de Meta de Rebote Mínimo (Take Profit de Activación) -->
+      <div class="pos-mingain-box">
+        <div class="pos-mingain-header">
+          <span class="pos-mingain-title">🎯 Rebote Mínimo (Objetivo Salida)</span>
+          <span class="pos-mingain-val" data-f="mgval">--%</span>
+        </div>
+        <div class="pos-mingain-sugg" data-f="mgsuggbox">
+          <span data-f="mgsuggtext">💡 Viable ahora: --%</span>
+          <button class="btn-apply-mg-sugg" data-f="btnapplymg">⚡ Usar Sugerido</button>
+        </div>
+        <div class="pos-mingain-pills" data-f="mgpills">
+          <button class="mg-pill-btn" data-v="0.80">+0.8%</button>
+          <button class="mg-pill-btn" data-v="1.20">+1.2%</button>
+          <button class="mg-pill-btn" data-v="1.50">+1.5%</button>
+          <button class="mg-pill-btn" data-v="2.00">+2.0%</button>
+          <button class="mg-pill-btn" data-v="2.80">+2.8%</button>
+        </div>
+      </div>
+
       <!-- Control de Respiro Trailing (Callback) Dinámico -->
       <div class="pos-callback-box">
         <div class="pos-callback-header">
@@ -448,6 +467,42 @@
         return;
       }
 
+      // Click en botones de Rebote Mínimo
+      const mgPillBtn = e.target.closest(".mg-pill-btn");
+      const mgApplyBtn = e.target.closest(".btn-apply-mg-sugg");
+      if (mgPillBtn || mgApplyBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const targetVal = mgPillBtn ? parseFloat(mgPillBtn.dataset.v) : currentP.suggestedMinGain;
+        if (!targetVal || isNaN(targetVal)) return;
+
+        try {
+          const res = await fetch("/api/strategies/min-gain", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: currentP.id || currentP.lotId || currentP.symbol,
+              symbol: currentP.symbol,
+              minGainPct: targetVal
+            })
+          });
+          const d = await res.json();
+          if (res.ok && d.success) {
+            currentP.minGainPct = targetVal;
+            currentP.isCustomMinGain = true;
+            currentP.target08 = currentP.buyPrice * (1 + targetVal / 100);
+            updatePositionCard(card, currentP);
+            if (typeof showToast === "function") showToast(`🎯 Meta de rebote de ${currentP.symbol} fijada en +${targetVal.toFixed(2)}%`);
+          } else {
+            console.error("Error respuesta min-gain:", d);
+          }
+        } catch(err) {
+          console.error("Error setting min-gain:", err);
+        }
+        return;
+      }
+
       // Click en botones de Callback
       const pillBtn = e.target.closest(".cb-pill-btn");
       const applyBtn = e.target.closest(".btn-apply-cb-sugg");
@@ -508,12 +563,13 @@
     setText(f("target"), `${fmt(p.target08)}`);
 
     const badge = f("badge");
+    const mgVal = p.minGainPct || 0.80;
     if (p.activated) {
       setClass(badge, "trailing-status-pill pill-active");
       setText(badge, "🚀 Trailing activo");
     } else {
       setClass(badge, "trailing-status-pill pill-waiting");
-      setText(badge, "⏳ Esperando +0.8%");
+      setText(badge, `⏳ Esperando +${mgVal.toFixed(1)}%`);
     }
 
     const fill = f("fill");
@@ -629,6 +685,41 @@
     card.querySelectorAll(".tf-pill-btn").forEach((btn) => {
       const v = btn.dataset.v.toLowerCase();
       if (v === tfVal) {
+        btn.classList.add("active");
+      } else {
+        btn.classList.remove("active");
+      }
+    });
+
+    // Rebote Mínimo Dinámico y Sugerencia
+    const curMgVal = p.minGainPct || 0.80;
+    setText(f("mgval"), `+${curMgVal.toFixed(2)}% ${p.isCustomMinGain ? "(Manual)" : "(Auto)"}`);
+
+    const suggMg = p.suggestedMinGain || 1.20;
+    const reasonMg = p.suggestedMinGainReason || "Volatilidad analizada";
+    const suggMgEl = f("mgsuggtext");
+    if (suggMgEl) {
+      suggMgEl.innerHTML = `💡 Viable ahora: <b>+${suggMg.toFixed(2)}%</b> <span style="opacity:0.8;font-size:10px;">(${reasonMg})</span>`;
+    }
+
+    const btnApplyMg = f("btnapplymg");
+    if (btnApplyMg) {
+      if (Math.abs(curMgVal - suggMg) < 0.05) {
+        btnApplyMg.disabled = true;
+        btnApplyMg.textContent = "✓ Calibrado";
+        btnApplyMg.style.opacity = "0.5";
+        btnApplyMg.style.pointerEvents = "none";
+      } else {
+        btnApplyMg.disabled = false;
+        btnApplyMg.textContent = `⚡ Usar +${suggMg.toFixed(2)}%`;
+        btnApplyMg.style.opacity = "1";
+        btnApplyMg.style.pointerEvents = "auto";
+      }
+    }
+
+    card.querySelectorAll(".mg-pill-btn").forEach((btn) => {
+      const v = parseFloat(btn.dataset.v);
+      if (Math.abs(v - curMgVal) < 0.05) {
         btn.classList.add("active");
       } else {
         btn.classList.remove("active");

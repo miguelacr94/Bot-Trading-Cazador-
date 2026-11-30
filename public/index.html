@@ -1709,6 +1709,90 @@
       color: #38BDF8;
       box-shadow: 0 0 8px rgba(56, 189, 248, 0.4);
     }
+    .pos-mingain-box {
+      background: rgba(16, 185, 129, 0.05);
+      border: 1px solid rgba(16, 185, 129, 0.2);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-top: 8px;
+    }
+    .pos-mingain-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .pos-mingain-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .pos-mingain-val {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: #34D399;
+    }
+    .pos-mingain-sugg {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      border-radius: 6px;
+      padding: 4px 8px;
+      margin-bottom: 8px;
+      font-size: 11px;
+      color: #6EE7B7;
+    }
+    .btn-apply-mg-sugg {
+      background: linear-gradient(135deg, #10B981, #059669);
+      border: none;
+      border-radius: 5px;
+      color: #000;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 3px 8px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+    .btn-apply-mg-sugg:hover {
+      transform: scale(1.05);
+      box-shadow: 0 0 10px rgba(16, 185, 129, 0.5);
+    }
+    .pos-mingain-pills {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .mg-pill-btn {
+      flex: 1;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--text-dim);
+      border-radius: 6px;
+      padding: 5px 0;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      cursor: pointer;
+      transition: all 0.2s ease;
+      text-align: center;
+    }
+    .mg-pill-btn:hover {
+      background: rgba(16, 185, 129, 0.2);
+      border-color: #34D399;
+      color: #fff;
+    }
+    .mg-pill-btn.active {
+      background: rgba(16, 185, 129, 0.25);
+      border-color: #34D399;
+      color: #34D399;
+      box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
+    }
     .mini-cb-val {
       font-size: 12px;
       font-family: var(--font-mono);

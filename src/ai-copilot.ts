@@ -146,7 +146,13 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
         }
       };
 
-      const candidateModels = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"];
+      const candidateModels = [
+        "gemini-flash-lite-latest",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite"
+      ];
       let reply: string | undefined;
 
       for (const model of candidateModels) {
@@ -171,8 +177,8 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
       }
 
       if (!reply) {
-        console.error("Gemini no devolvió respuesta en ningún modelo.");
-        return "🤖 <i>Tuve un inconveniente al procesar tu mensaje. Intenta de nuevo en unos segundos.</i>";
+        console.warn("Gemini en cuota agotada o sin respuesta. Generando dictamen cuantitativo autónomo...");
+        reply = this.buildDeterministicAiFallback(userMessage, context);
       }
 
       // Guardar en historial
@@ -320,7 +326,13 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
         `Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:\n` +
         `{"action":"BUY_NOW"|"ARM_TRAILING_BUY"|"LOCK_PROFIT_FLOOR"|"WIDEN_EXPANSION_TP"|"HOLD_AND_WAIT","regimeOverride":"NONE"|"CRASH_HUNTER"|"RALLY_HARVESTER"|"RANGE_SCALPER","targetSymbol":"SOLUSDT","confidence":85,"lockedFloorPct":1.2,"customCallbackPct":0.40,"coinCalibrations":{"BTCUSDT":{"minGainPct":1.15,"callbackPct":0.28,"bounceBuyPct":0.28,"maxEntryRsi":32,"maxEntryFib":0.15,"targetFloorPrice":59500,"trapDetected":false,"strategyMode":"SWING_REBOUND"},"PEPEUSDT":{"minGainPct":1.85,"callbackPct":0.45,"bounceBuyPct":0.38,"maxEntryRsi":33,"maxEntryFib":0.16,"targetFloorPrice":0.00000340,"trapDetected":false,"strategyMode":"RALLY_EXPANSION"}},"verdict":"Explicación táctica de 2-3 líneas en HTML simple con <b> y <i> de tu estudio del mercado hoy (${params.dayStr}), qué trampas descartaste y tu ajuste de parámetros."}`;
 
-      const candidateModels = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"];
+      const candidateModels = [
+        "gemini-flash-lite-latest",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite"
+      ];
       for (const model of candidateModels) {
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
@@ -366,5 +378,28 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
     } catch {
       return { verdictHtml: fallbackVerdict };
     }
+  }
+
+  /**
+   * Generador de respuesta cuantitativa autónoma cuando la cuota externa de LLM está ocupada.
+   * Proporciona un diagnóstico certero y en tiempo real basado en métricas matemáticas del bot.
+   */
+  private buildDeterministicAiFallback(userMessage: string, ctx: BotContextSnapshot): string {
+    const posCount = ctx.positions.length;
+    const posList = ctx.positions.map(p => `• <b>${p.symbol}:</b> Entrada $${p.buyPrice} | PnL ${p.gainPct >= 0 ? "+" : ""}${p.gainPct.toFixed(2)}% | Meta $${p.targetPrice.toFixed(2)}`).join("\n");
+    const sentiment = ctx.marketSentiment.classification || "Neutral";
+    const bestRadar = ctx.radar.sort((a, b) => b.dropPct - a.dropPct)[0];
+    const bestRec = bestRadar ? `<b>${bestRadar.symbol}</b> (Caída ${bestRadar.dropPct.toFixed(2)}% | RSI ${bestRadar.rsi.toFixed(1)})` : "Monitoreando rebotes en soporte";
+
+    return `🧠 <b>DICTAMEN CUANTITATIVO DEL AGENTE IA</b>\n\n` +
+      `📊 <b>Estado de tu Cuenta:</b>\n` +
+      `• 💵 <b>USDT Libre:</b> $${ctx.freeUsdt.toFixed(2)} USDT\n` +
+      `• 📦 <b>Posiciones Abiertas:</b> ${posCount}/8\n` +
+      `${posList ? posList + "\n" : "• Sin posiciones abiertas.\n"}` +
+      `• 🏆 <b>Rendimiento Histórico:</b> ${ctx.performance.wins} victorias (${ctx.performance.winRate}% acierto) | Ganancia Neta: +$${ctx.performance.totalPnlUsdt.toFixed(2)} USDT\n\n` +
+      `🧭 <b>Análisis de Mercado & Decisión:</b>\n` +
+      `• Sentimiento: <b>${sentiment} (${ctx.marketSentiment.value}/100)</b>\n` +
+      `• Oportunidad más destacada en radar: ${bestRec}\n` +
+      `• 🛡️ <b>Decisión:</b> Piloto automático activo en Spot con regla de Cero Ventas en Pérdida. Monitoreando rebotes en Trailing Take Profit para cosechar en la próxima expansión.`;
   }
 }

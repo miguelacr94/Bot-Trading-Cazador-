@@ -695,6 +695,50 @@ export class DashboardServer {
             reason: "Estructura estándar de tendencia",
         };
     }
+    getSuggestedMinGain(symbol, pos) {
+        const isMeme = symbol.includes("PEPE") ||
+            symbol.includes("BONK") ||
+            symbol.includes("DOGE");
+        const isHighVol = symbol.includes("AVAX") ||
+            symbol.includes("SOL") ||
+            symbol.includes("NEAR") ||
+            symbol.includes("SUI");
+        const gap = pos?.upsideGapPct || 0;
+        if (isMeme) {
+            return {
+                minGain: 2.5,
+                reason: "Meme de alta velocidad (meta amplia +2.5%)",
+            };
+        }
+        if (gap >= 4.0) {
+            return {
+                minGain: 2.0,
+                reason: `Brecha amplia al techo (+${gap.toFixed(1)}%)`,
+            };
+        }
+        if (isHighVol) {
+            return {
+                minGain: 1.5,
+                reason: "Altcoin dinámica (impulso recomendado +1.5%)",
+            };
+        }
+        if (symbol.includes("ETH")) {
+            return {
+                minGain: 1.25,
+                reason: "Ethereum (rebote viable +1.25%)",
+            };
+        }
+        if (symbol.includes("BTC")) {
+            return {
+                minGain: 1.0,
+                reason: "Bitcoin (rotación ágil +1.0%)",
+            };
+        }
+        return {
+            minGain: 1.2,
+            reason: "Estructura estándar de rebote",
+        };
+    }
     getTimeframeForSymbol(symbol, pos) {
         if (pos && pos.customTimeframe)
             return pos.customTimeframe;
@@ -845,7 +889,8 @@ export class DashboardServer {
         const positions = rawPositions.map(([symbolOrId, pos]) => {
             const sym = pos.symbol || symbolOrId.split("_")[0];
             const curPrice = this.prices[sym] || pos.buyPrice;
-            const target08 = pos.buyPrice * 1.008;
+            const minGainPct = pos.customMinGainPct || (pos.strategy === "cazador_weekend" ? 1.50 : 0.80);
+            const target08 = pos.buyPrice * (1 + minGainPct / 100);
             let gainPct = ((curPrice - pos.buyPrice) / pos.buyPrice) * 100;
             const progressPct = ((curPrice - pos.buyPrice) / (target08 - pos.buyPrice)) * 100;
             let pnlUsdt = pos.qty * curPrice - pos.investedUsdt;
@@ -855,6 +900,7 @@ export class DashboardServer {
                 pnlUsdt = 0;
             }
             const callback = this.getCallbackPct(sym, pos);
+            const suggMg = this.getSuggestedMinGain(sym, pos);
             totalInvested += pos.investedUsdt;
             positionsValue += pos.qty * curPrice;
             return {
@@ -868,6 +914,11 @@ export class DashboardServer {
                 buyPrice: pos.buyPrice,
                 curPrice,
                 target08,
+                targetPrice: target08,
+                minGainPct,
+                isCustomMinGain: !!pos.customMinGainPct,
+                suggestedMinGain: suggMg.minGain,
+                suggestedMinGainReason: suggMg.reason,
                 progressPct: Math.max(0, Math.min(100, progressPct)),
                 gainPct,
                 pnlUsdt,
@@ -1250,6 +1301,8 @@ export class DashboardServer {
                     p.customCallbackPct = opts.customCallbackPct;
                 if (opts.customTimeframe !== undefined)
                     p.customTimeframe = opts.customTimeframe;
+                if (opts.customMinGainPct !== undefined)
+                    p.customMinGainPct = opts.customMinGainPct;
                 updatedPositions.push({ ...p, lotId: p.lotId || k });
             }
         }
@@ -1266,6 +1319,8 @@ export class DashboardServer {
                             p.customCallbackPct = opts.customCallbackPct;
                         if (opts.customTimeframe !== undefined)
                             p.customTimeframe = opts.customTimeframe;
+                        if (opts.customMinGainPct !== undefined)
+                            p.customMinGainPct = opts.customMinGainPct;
                         map.set(k, p);
                         changed = true;
                         if (!updatedPositions.some((u) => (u.lotId || u.symbol) === (p.lotId || k))) {
@@ -1294,7 +1349,8 @@ export class DashboardServer {
             id: opts.id || cleanSym,
             symbol: cleanSym,
             customCallbackPct: opts.customCallbackPct,
-            customTimeframe: opts.customTimeframe
+            customTimeframe: opts.customTimeframe,
+            customMinGainPct: opts.customMinGainPct
         });
     }
     async refreshCloudData() {
@@ -2142,6 +2198,50 @@ export class DashboardServer {
                             success: true,
                             symbol: sym,
                             callbackPct: cbPct,
+                        }));
+                    }
+                    catch (e) {
+                        res.writeHead(400, { "Content-Type": "application/json" });
+                        res.end(JSON.stringify({ error: e.message }));
+                    }
+                });
+                return;
+            }
+            if (parsedUrl.pathname === "/api/strategies/min-gain" &&
+                req.method === "POST") {
+                let body = "";
+                req.on("data", (chunk) => (body += chunk));
+                req.on("end", async () => {
+                    try {
+                        const data = JSON.parse(body || "{}");
+                        const rawSym = String(data.symbol || data.id || "").trim().toUpperCase().split("_")[0];
+                        const sym = rawSym
+                            ? rawSym.endsWith("USDT") || rawSym === "default"
+                                ? rawSym
+                                : rawSym + "USDT"
+                            : null;
+                        const mgPct = data.minGainPct !== undefined && !isNaN(parseFloat(data.minGainPct))
+                            ? Math.max(0.5, Math.min(10.0, parseFloat(data.minGainPct)))
+                            : null;
+                        if (!sym || mgPct === null) {
+                            res.writeHead(400, { "Content-Type": "application/json" });
+                            res.end(JSON.stringify({
+                                error: "Símbolo y minGainPct (0.50% a 10.00%) requeridos.",
+                            }));
+                            return;
+                        }
+                        await this.updatePositionCustomParams({
+                            id: data.id,
+                            symbol: sym,
+                            customMinGainPct: mgPct,
+                        });
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
+                        res.end(JSON.stringify({
+                            success: true,
+                            symbol: sym,
+                            minGainPct: mgPct,
                         }));
                     }
                     catch (e) {

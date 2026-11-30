@@ -1,13 +1,13 @@
 {
   "sessionKey": "NOCTURNO_DRENAJE",
-  "sessionTitle": "⏸️ PAUSA DRENAJE MATUTINO NY (09:00 - 11:30 AM COT): Esperando piso de mediodía (11:30 AM).",
-  "totalFreeUsdt": 61.8188689,
-  "reservedUsdt": 37.09,
-  "spendableUsdt": 24.73,
+  "sessionTitle": "⏸️ PAUSA CIERRE WALL STREET (04:15 - 06:15 PM COT): Drenaje institucional de las 5:00 PM. Esperando Piso Pre-Asia (08:00 PM).",
+  "totalFreeUsdt": 62.52021404,
+  "reservedUsdt": 37.51,
+  "spendableUsdt": 25.01,
   "lotFractionPct": 0.4,
   "trailingBounceTrigger": 0.55,
   "harvestCallbackPct": 0.15,
-  "reason": "⏸️ PAUSA DRENAJE MATUTINO NY (09:00 - 11:30 AM COT): Esperando piso de mediodía (11:30 AM). Compras estándar detenidas; solo se autoriza la Llave Maestra de Excepción por Evento Atípico (Flash Crash >= -5.8%, RSI <= 26, Mecha >= 35% y CVD >= 55%).",
+  "reason": "⏸️ PAUSA CIERRE WALL STREET (04:15 - 06:15 PM COT): Drenaje institucional de las 5:00 PM. Esperando Piso Pre-Asia (08:00 PM). Compras estándar detenidas; solo se autoriza la Llave Maestra de Excepción por Evento Atípico (Flash Crash >= -5.8%, RSI <= 26, Mecha >= 35% y CVD >= 55%).",
   "recommendation": "⏸️ Pausa Horaria Estadística: Cosechando ventas en la cima con Trailing ceñido (0.15%) y guardando munición para la próxima Hora Piso.",
-  "updatedAt": 1795796069779
+  "updatedAt": 1796078501319
 }

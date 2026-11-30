@@ -14,7 +14,7 @@
     "smart_dca": 30,
     "micro_grid": 0,
     "cazador_weekend": 0,
-    "trailing_rebound": 70
+    "trailing_rebound": 90
   },
   "baseAllocations": {
     "smart_dca": 30,
@@ -48,9 +48,9 @@
     },
     "walletSplit": {
       "manualUsdt": 0,
-      "lastUpdated": 1795787935903,
+      "lastUpdated": 1796069929021,
       "autoQuarantineDeposits": false,
-      "lastKnownTotalFreeUsdt": 61.51707789
+      "lastKnownTotalFreeUsdt": 10.9517741
     },
     "marketRanges": {},
     "maxPositions": 8,
@@ -72,6 +72,23 @@
       "timeframe": "1h",
       "stopLossPct": 5,
       "stopLossEnabled": false
+    },
+    "fridayBenchmarks": {
+      "dateStr": "Viernes 27/11/2026, 12:00:00 p. m. COT (Cierre Semanal)",
+      "benchmarks": {
+        "BNBUSDT": 557.53,
+        "BTCUSDT": 60559.62,
+        "ETHUSDT": 1687.6,
+        "SOLUSDT": 72.65,
+        "SUIUSDT": 0.6756,
+        "XRPUSDT": 0.9542,
+        "AVAXUSDT": 6.673,
+        "NEARUSDT": 3.051,
+        "PEPEUSDT": 0.00000353
+      },
+      "liquidatedAt": 1795814123498,
+      "minDropRequiredPct": 3.5,
+      "primeDropRequiredPct": 6
     },
     "symbolTimeframes": {},
     "trailing_rebound": {
@@ -96,60 +113,60 @@
         "Lotes 100% Independientes: Cada lote cobra su propia ganancia en verde"
       ],
       "porQue": "Como el bot jamás vende en negativo, Smart DCA aplica la Pirámide Invertida Institucional: en lugar de gastar mucho arriba en el Lote 1, guarda la mayor potencia de fuego para los pisos profundos (Lote 2 y Lote 3) una vez que la vela de 15m confirma que la caída ya frenó.",
-      "session": "Wall Street / New York (Máxima Liquidez y Volumen)",
-      "btcRange24h": 5.879232288135349,
-      "updatedAt": 1795796123902,
-      "expiresAt": 1795799723902,
+      "session": "Asia / Tokio (Consolidación y Rango Lateral)",
+      "btcRange24h": 4.801911081160475,
+      "updatedAt": 1796078383319,
+      "expiresAt": 1796081983319,
       "isCurrent": true,
       "status": "applied"
     },
     "micro_grid": {
       "timeframe": "15m",
       "stopLossPct": 2,
-      "reason": "Mercado direccional activo (5.9%). Presupuesto en Cazador Trailing.",
+      "reason": "Mercado direccional activo (4.8%). Presupuesto en Cazador Trailing.",
       "criterios": [
-        "Rango Bitcoin: 5.88% (Mercado con ondas direccionales)",
+        "Rango Bitcoin: 4.80% (Mercado con ondas direccionales)",
         "Auto-transferencia de presupuesto al 100% hacia Cazador Trailing"
       ],
       "porQue": "Cuando el mercado tiene volatilidad amplia (≥ 2.2%), Micro-Grid se pausa automáticamente y cede su cuota de capital a Cazador Trailing y Smart DCA para capturar recorridos más grandes (+0.8% a +3.5%).",
-      "session": "Wall Street / New York (Máxima Liquidez y Volumen)",
-      "btcRange24h": 5.879232288135349,
-      "updatedAt": 1795796123902,
-      "expiresAt": 1795799723902,
+      "session": "Asia / Tokio (Consolidación y Rango Lateral)",
+      "btcRange24h": 4.801911081160475,
+      "updatedAt": 1796078383319,
+      "expiresAt": 1796081983319,
       "isCurrent": true,
       "status": "applied"
     },
     "cazador_weekend": {
       "timeframe": "1h",
       "stopLossPct": 5,
-      "reason": "⏸️ Veda de Viernes activa (Vie 14:00 a Sáb 02:00 AM COT): esperando piso de madrugada.",
+      "reason": "En espera hasta el sábado a las 02:00 AM COT (tras la Veda de Viernes).",
       "criterios": [
         "Viernes 14:00 a Sábado 02:00 AM COT: Pausa de compras para evitar el drenaje del viernes (82% prob.)",
         "Días hábiles: Presupuesto cedido al sistema de Doble Bolsillo (60% Horas Piso / 40% Abierto)"
       ],
       "porQue": "Para evitar comprar apresuradamente el viernes por la noche antes de la caída de madrugada, Cazador Weekend permanece en pausa hasta el sábado a las 02:00 AM COT.",
-      "session": "Wall Street / New York (Máxima Liquidez y Volumen)",
-      "btcRange24h": 5.879232288135349,
-      "updatedAt": 1795796123902,
-      "expiresAt": 1795799723902,
+      "session": "Asia / Tokio (Consolidación y Rango Lateral)",
+      "btcRange24h": 4.801911081160475,
+      "updatedAt": 1796078383319,
+      "expiresAt": 1796081983319,
       "isCurrent": true,
       "status": "applied"
     },
     "trailing_rebound": {
       "timeframe": "15m",
       "stopLossPct": 3.5,
-      "reason": "Alta velocidad detectada (BTC 5.9%, Memes 7.9%). Sesión Wall Street / New York (Máxima Liquidez y Volumen).",
+      "reason": "Alta velocidad detectada (BTC 4.8%, Memes 5.9%). Sesión Asia / Tokio (Consolidación y Rango Lateral).",
       "criterios": [
-        "Rango Bitcoin: 5.88% | Escudo Macro BTC 15m activo",
-        "Rango Memecoins: 7.94% (Líder PEPE con 7.9%)",
+        "Rango Bitcoin: 4.80% | Escudo Macro BTC 15m activo",
+        "Rango Memecoins: 5.90% (Líder PEPE con 5.9%)",
         "Filtro de Entrada: Bollinger (%B ≤ 0.08) + RVOL + Giro en vela 5m",
         "Pirámide Invertida Nivel 1: Lote Explorador (máx 8.5% del portafolio)"
       ],
       "porQue": "Con la canasta memecoin y el mercado acelerados, las ondas completas tardan menos en madurar. Calibrar el radar en 15m junto con el filtro de giro de vela de 5m permite capturar el suelo exacto y cobrar rebotes rápidos (+1.2% a +2.5%) sin entrar anticipado ni vender jamás en pérdida.",
-      "session": "Wall Street / New York (Máxima Liquidez y Volumen)",
-      "btcRange24h": 5.879232288135349,
-      "updatedAt": 1795796123902,
-      "expiresAt": 1795799723902,
+      "session": "Asia / Tokio (Consolidación y Rango Lateral)",
+      "btcRange24h": 4.801911081160475,
+      "updatedAt": 1796078383319,
+      "expiresAt": 1796081983319,
       "isCurrent": true,
       "status": "applied"
     }
@@ -157,7 +174,7 @@
   "trailingCallbacks": {
     "BNBUSDT": 0.25,
     "BTCUSDT": 0.25,
-    "ETHUSDT": 0.25,
+    "ETHUSDT": 0.45,
     "SOLUSDT": 0.35,
     "SUIUSDT": 0.25,
     "XRPUSDT": 0.25,
@@ -171,8 +188,8 @@
   "recoveryTracker": {
     "startedAt": 1794499804047,
     "targetUsdt": 100,
-    "tradesCount": 12,
-    "recoveredUsdt": 2.6682075658226836
+    "tradesCount": 17,
+    "recoveredUsdt": 4.403002675111992
   },
   "stopLossEnabled": false,
   "stopLossPct": 4,
@@ -193,6 +210,6 @@
   "memeWatchlist": [
     "PEPEUSDT"
   ],
-  "updatedAt": 1795796123902,
+  "updatedAt": 1796078383320,
   "wideGapLotSize": 100
 }

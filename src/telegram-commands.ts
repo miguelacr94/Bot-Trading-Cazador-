@@ -19,71 +19,29 @@ export class TelegramCommands {
   async start() {
     if (!this.token || !this.chatId) return;
     try {
-      // Registrar menú completo de comandos en Telegram
+      // Registrar menú limpio y oficial de comandos en Telegram
       const commands = [
-        // Menú y Diagnóstico
-        { command: "menu", description: "📋 Centro de comandos completo" },
-        { command: "informe", description: "📑 Diagnóstico en tiempo real y PnL" },
-        { command: "balance", description: "💼 Consultar saldos en Binance Spot" },
-        { command: "liquidez", description: "💧 Consultar saldo libre y meta de 50 USDT" },
-        { command: "reporte", description: "📈 Ganancias reales acumuladas netas" },
-        { command: "cierre", description: "🏁 Cierre de jornada diario consolidado" },
-        { command: "balance_diario", description: "📅 Balance diario de todas las estrategias" },
-        { command: "sesion", description: "🏛️ Orquestador de liquidez y reserva horaria (COT)" },
-        { command: "orquestador", description: "🌙 Estado de reserva nocturna y Londres" },
-
-        // Futuros USD-M
-        { command: "futuros", description: "🧪 Estado del motor de Futuros" },
-        { command: "futuros_real", description: "🚀 Activar Futuros en Modo Real" },
-        { command: "futuros_sim", description: "🛡️ Activar Futuros en Simulación" },
-        { command: "pasar_a_spot", description: "💰 Transferir saldo de Futuros a Spot" },
-        { command: "pasar_a_futuros", description: "🚀 Transferir saldo de Spot a Futuros" },
-        { command: "saldo_futuros", description: "⚖️ Ver balance de Futuros vs Spot" },
-        { command: "viabilidad_futuros", description: "🎯 Diagnóstico de viabilidad en vivo" },
-        { command: "reporte_futuros", description: "📊 Informe cuantitativo de Futuros" },
-        { command: "toggle_futuros", description: "⚡ Activar / Pausar motor de Futuros" },
-
-        // Estrategias y Operación
-        { command: "estrategias", description: "⚙️ Panel y switches de estrategias" },
-        { command: "alpha", description: "🤖 Centinela Alpha (Recuperación autónoma)" },
-        { command: "lotes", description: "📦 Registro de Lotes 100% aislados" },
-        { command: "trailing", description: "🏹 Posiciones vivas con Trailing Take Profit" },
-        { command: "cazando", description: "🔻 Monedas cazando piso (Trailing Buy)" },
-        { command: "radar", description: "📡 Escáner de suelos y RSI en vivo" },
-        { command: "memes", description: "🐕 Canasta y radar de Memecoins" },
-        { command: "callback", description: "🎯 Ver y ajustar callback de salida (ej: /callback PEPE 0.45)" },
-        { command: "presupuesto", description: "💼 Presupuesto auto-graduado y saldos" },
-        { command: "asignar", description: "🎯 Configurar % (ej: /asignar 40 25 0 35)" },
-        { command: "regimen", description: "🧭 Diagnóstico volatilidad y Día Quieto" },
-        { command: "weekend", description: "🏖️ Diagnóstico Cazador Weekend" },
+        // 🧠 Agente IA & Toma de Decisiones
+        { command: "ai", description: "🧠 Consultar al Agente IA (ej: /ai ¿qué opinas?)" },
+        { command: "decision", description: "🧭 Auditoría IA de decisiones en tiempo real" },
+        { command: "recomendacion", description: "🎯 Recomendación de compra con ranking IA" },
         { command: "benchmark", description: "🤖 Auditoría IA: Caída vs Cierre del Viernes" },
-        { command: "estado", description: "📊 Órdenes vivas y precios en Binance" },
-        { command: "motores", description: "⚙️ Parámetros técnicos de los motores" },
+        { command: "estrategia", description: "🏛️ Régimen de calendario y plan de liquidez" },
 
-        // Switches y Parámetros
-        { command: "toggle_trailing", description: "🏹 Activar / Pausar Cazador Trailing" },
-        { command: "toggle_dca", description: "🛡️ Activar / Pausar Smart DCA" },
-        { command: "toggle_grid", description: "🌐 Activar / Pausar Micro-Grid" },
-        { command: "toggle_weekend", description: "🏖️ Activar / Pausar Cazador Weekend" },
-        { command: "toggle_ia", description: "🤖 Activar / Silenciar Gemini Copilot" },
-        { command: "stoploss", description: "🛡️ Ver estado y límite de Stop-Loss" },
-        { command: "toggle_stoploss", description: "🛡️ Activar / Desactivar Stop-Loss" },
-        { command: "set_stoploss", description: "🛡️ Fijar % Stop-Loss (ej: /set_stoploss 4.0)" },
-        { command: "timeframe", description: "⏱️ Ver o cambiar temporalidad (15m, 1h, 4h)" },
-        { command: "sugerencias", description: "🧠 Sugerencias Centinela (aplicar/rechazar)" },
-        { command: "rechazar", description: "❌ Descartar sugerencia activa" },
+        // 📊 Estados y Balance
+        { command: "posiciones", description: "📦 Posiciones vivas y progreso de Trailing TP" },
+        { command: "estado", description: "📊 Diagnóstico general de salud del bot" },
+        { command: "balance", description: "💼 Saldos en Binance Spot (USDT y monedas)" },
+        { command: "reporte", description: "📈 Ganancias netas cerradas y Win Rate" },
+        { command: "radar", description: "📡 Escáner de precios, suelos y RSI en vivo" },
 
-        // Aprobaciones y Control
-        { command: "aprobar", description: "✅ Aprobar oportunidad recomendada" },
-        { command: "ignorar", description: "❌ Descartar oportunidad de compra" },
-        { command: "aprobar_grid", description: "🌐 Activar Micro-Grid en Día Quieto" },
-        { command: "ignorar_grid", description: "❌ Descartar activación Micro-Grid" },
-        { command: "modo", description: "🤖 Ver o cambiar modo (/modo auto | manual)" },
+        // 🎯 Operaciones y Control
+        { command: "comprar", description: "🛒 Compra manual Spot (ej: /comprar sui 35)" },
+        { command: "vender", description: "💰 Vender posición a mercado (ej: /vender eth)" },
+        { command: "piso", description: "🔒 Fijar piso de ganancia (ej: /piso eth 1.5)" },
         { command: "pausa", description: "⏸️ Pausar compras automáticas" },
         { command: "reanudar", description: "▶️ Reanudar compras automáticas" },
-        { command: "comprar", description: "🛒 Compra manual (ej: /comprar eth)" },
-        { command: "vender", description: "💰 Venta manual a mercado (ej: /vender sol)" },
-        { command: "ai", description: "🧠 Consultar a Gemini AI (ej: /ai mercado)" }
+        { command: "menu", description: "📋 Ver este menú de comandos disponibles" }
       ];
 
       await fetch(this.api("setMyCommands"), {
