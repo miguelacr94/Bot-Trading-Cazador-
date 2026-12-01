@@ -266,48 +266,60 @@ export class TrailingMasterBot {
             };
         }
         // 2. Martes y Jueves de Expansión Alcista (#1 y #2 días de VENTA EN LA CIMA en 5.5 años: +5.87% Martes, +5.51% Jueves)
-        // En Martes y Jueves la prioridad absoluta es VENDER EN EL PUNTO MÁS ALTO lo comprado en la caída del Sábado/Lunes o Miércoles.
-        // Se bloquean compras pequeñas ("comprar por comprar"): exige +2.2% extra de caída y RSI -6 puntos más estricto (solo capitulación >= -5.0%, RSI <= 30).
+        // En Martes y Jueves la prioridad es VENDER EN EL PUNTO MÁS ALTO lo comprado en la caída del Sábado/Lunes o Miércoles.
+        // Dinámico: Si además es Inicio de Mes (días 1-5), permite capturar pullbacks moderados en lugar de bloquear toda compra.
         if (dayStr === "Tue" || dayStr === "Thu") {
             return {
                 regimeKey: "MARTES_JUEVES_EXPANSION",
                 label: dayStr === "Tue"
-                    ? `🐂 ${weekTag} Martes de Alza y Cosecha (#1 Día de Venta en Cima +5.87% | Compras Bloqueadas salvo Capitulación >= -5%)`
-                    : `🐂 ${weekTag} Jueves de Alza y Cosecha (#2 Día de Venta Post-Miércoles +5.51% | Compras Bloqueadas salvo Capitulación >= -5%)`,
+                    ? (isBeginningOfMonthInflow
+                        ? `🐂 ${weekTag} Martes de Alza + Inicio de Mes (Cosecha en Cima + Pullbacks Moderados Habilitados)`
+                        : `🐂 ${weekTag} Martes de Alza y Cosecha (#1 Día de Venta en Cima +5.87% | Compras Bloqueadas salvo Capitulación >= -5%)`)
+                    : (isBeginningOfMonthInflow
+                        ? `🐂 ${weekTag} Jueves de Alza + Inicio de Mes (Cosecha en Cima + Pullbacks Moderados Habilitados)`
+                        : `🐂 ${weekTag} Jueves de Alza y Cosecha (#2 Día de Venta Post-Miércoles +5.51% | Compras Bloqueadas salvo Capitulación >= -5%)`),
                 weekOfMonth,
-                extraDropRequiredPct: 2.20, // Bloquea micro-compras en días de alza; solo permite entrar en desplomes extremos >= -5.0%
-                rsiAdjustment: -6, // Exige sobreventa extrema (RSI <= 30) para no comprar jamás arriba en Martes o Jueves
-                closedPocketReservePct: 0.70,
+                extraDropRequiredPct: isBeginningOfMonthInflow ? 0.60 : 2.20,
+                rsiAdjustment: isBeginningOfMonthInflow ? -2 : -6,
+                closedPocketReservePct: isBeginningOfMonthInflow ? 0.35 : 0.70,
                 tpCallbackMultiplier: dayStr === "Tue" ? 1.25 : 1.20, // Deja correr al máximo las posiciones abiertas para vender en el pico más alto
                 isPrimeSniperFloorDay: false
             };
         }
-        // 3. Miércoles de Sacudón Macro / FOMC (DÍA ESTRATÉGICO DE COMPRA EN MÁXIMA CAÍDA -3.6% a -4.6% → Para vender el Jueves)
+        // 3. Miércoles de Sacudón Macro / FOMC (DÍA ESTRATÉGICO DE COMPRA → Para vender el Jueves)
+        // Dinámico por hora: desde las 18:15 COT (víspera de Jueves de Expansión) relaja filtros para llegar comprado al Jueves.
         if (dayStr === "Wed") {
-            const isWedFloor = (timeDec >= 0.5 && timeDec <= 4.0) || (timeDec >= 11.5 && timeDec <= 13.5) || (timeDec >= 19.5 && timeDec <= 21.75);
+            const isWedPreThuAccum = timeDec >= 18.25;
+            const isWedFloor = isWedPreThuAccum || (timeDec >= 0.5 && timeDec <= 4.0) || (timeDec >= 11.5 && timeDec <= 13.5);
             return {
                 regimeKey: "MIERCOLES_SACUDON_MACRO",
-                label: `⚡ ${weekTag} Miércoles de Máxima Caída Semanal (Cazando Suelo Profundo -3.6% a -5.5% → Para Vender en el Alza del Jueves)`,
+                label: isWedPreThuAccum
+                    ? `🟢 ${weekTag} Miércoles Noche Pre-Jueves (Acumulación Dinámica 18:15-23:59 COT → Para Vender en el Alza del Jueves)`
+                    : `⚡ ${weekTag} Miércoles de Máxima Caída Semanal (Cazando Suelo Profundo → Para Vender en el Alza del Jueves)`,
                 weekOfMonth,
-                extraDropRequiredPct: isWedFloor ? 0.40 : 0.90, // Exige caída real profunda, nunca micro-retrocesos
-                rsiAdjustment: isWedFloor ? -2 : -4,
-                closedPocketReservePct: isWedFloor ? 0.0 : 0.65,
-                tpCallbackMultiplier: 1.05,
+                extraDropRequiredPct: isWedPreThuAccum ? -0.45 : (isWedFloor ? 0.20 : 0.75),
+                rsiAdjustment: isWedPreThuAccum ? 5 : (isWedFloor ? 0 : -3),
+                closedPocketReservePct: isWedFloor ? 0.0 : 0.55,
+                tpCallbackMultiplier: 1.08,
                 isPrimeSniperFloorDay: isWedFloor
             };
         }
-        // 4. Lunes de Barrido del Gap CME (DÍA ESTRATÉGICO DE COMPRA EN CAÍDA PROFUNDA → Para vender en el Alza del Martes)
+        // 4. Lunes de Barrido del Gap CME (DÍA ESTRATÉGICO DE COMPRA → Para vender en el Alza del Martes)
+        // Dinámico por hora: desde las 18:15 COT (víspera de Martes Verde #1) relaja filtros y abre caja al 100% para no quedarse fuera del Martes.
         if (dayStr === "Mon") {
-            const isMonPostSweepFloor = (timeDec >= 0.5 && timeDec <= 4.0) || (timeDec >= 11.5 && timeDec <= 13.5) || (timeDec >= 20.0 && timeDec <= 21.75);
+            const isMonPreTueAccum = timeDec >= 18.25;
+            const isMonPostSweepFloor = isMonPreTueAccum || (timeDec >= 0.5 && timeDec <= 4.0) || (timeDec >= 11.5 && timeDec <= 13.5);
             return {
                 regimeKey: "LUNES_BARRIDO_CME",
-                label: isMonPostSweepFloor
-                    ? `🟢 ${weekTag} Lunes Post-Barrido CME (Cazando Máxima Caída del Lunes → Para Vender en el Alza del Martes)`
-                    : `🛡️ ${weekTag} Lunes Mañana Barrido Gap CME (Esperando Máxima Caída Matutina de Wall Street)`,
+                label: isMonPreTueAccum
+                    ? `🟢 ${weekTag} Lunes Noche Pre-Martes Verde (Acumulación Dinámica 18:15-23:59 COT → Para Vender en el Alza del Martes)`
+                    : (isMonPostSweepFloor
+                        ? `🟢 ${weekTag} Lunes Post-Barrido CME (Cazando Suelo del Lunes → Para Vender en el Alza del Martes)`
+                        : `🛡️ ${weekTag} Lunes Mañana Barrido Gap CME (Esperando Caída Matutina de Wall Street)`),
                 weekOfMonth,
-                extraDropRequiredPct: isMonPostSweepFloor ? 0.35 : 0.85,
-                rsiAdjustment: isMonPostSweepFloor ? -2 : -4,
-                closedPocketReservePct: isMonPostSweepFloor ? 0.0 : 0.65,
+                extraDropRequiredPct: isMonPreTueAccum ? -0.50 : (isMonPostSweepFloor ? 0.15 : 0.70),
+                rsiAdjustment: isMonPreTueAccum ? 6 : (isMonPostSweepFloor ? 0 : -3),
+                closedPocketReservePct: isMonPostSweepFloor ? 0.0 : 0.55,
                 tpCallbackMultiplier: 1.12,
                 isPrimeSniperFloorDay: isMonPostSweepFloor
             };
@@ -4000,11 +4012,17 @@ export class TrailingMasterBot {
                 const isBullishPullbackDip = !isMeme && isBullishTrendRegime && dropRecentPct >= reqDynamicDrop && fibPosition24h <= dynamicFibCeiling && rsi <= dynamicRsiCeiling && stochRsi.k <= dynamicStochCeiling && (takerBuyRatioPct >= 52 || hasPinbarRejection || bb.percentB <= 0.22);
                 // 🎯 PISO DE CANAL EN RANGO LATERAL COMPRIMIDO (PING-PONG RANGE):
                 const isCompressedRangeDip = !isMeme && isCompressedRangeRegime && dropPct >= reqDynamicDrop && (fibPosition24h <= dynamicFibCeiling || bb.percentB <= 0.15) && rsi <= dynamicRsiCeiling && stochRsi.k <= dynamicStochCeiling;
+                // 🗓️ ACUMULACIÓN DINÁMICA PRE-EXPANSIÓN (Lunes Noche >= 18:15 COT → Martes Verde | Miércoles Noche >= 18:15 COT → Jueves Alza):
+                // Aprovecha el patrón histórico semanal sin exigir desplomes extremos cuando la moneda ya está en zona de descuento.
+                const { dayStr: scanDayStr, timeDec: scanTimeDec } = this.getCotTimeInfo();
+                const isPreExpansionNight = (scanDayStr === "Mon" || scanDayStr === "Wed") && scanTimeDec >= 18.25;
+                const isPreExpansionAccumDip = !isMeme && isPreExpansionNight && fibPosition24h <= 0.55 && rsi <= 48 && dropRecentPct >= 1.1 && (takerBuyRatioPct >= 50 || hasPinbarRejection);
                 // Exigir volumen de parada institucional o régimen alcista/lateral validado
-                const hasStoppingVolume = rvol >= 1.15 || maxRecentRvol >= 1.30 || rsi <= 29 || isWaveReentryDip || isBullishPullbackDip || (isCompressedRangeDip && rvol >= 0.95);
+                const hasStoppingVolume = rvol >= 1.15 || maxRecentRvol >= 1.30 || rsi <= 29 || isWaveReentryDip || isBullishPullbackDip || isPreExpansionAccumDip || (isCompressedRangeDip && rvol >= 0.95);
                 const isInFibonacciDiscountZone = isWaveReentryDip ||
                     isBullishPullbackDip ||
                     isCompressedRangeDip ||
+                    isPreExpansionAccumDip ||
                     (fibPosition24h <= dynamicFibCeiling && distFromVwapPct <= -1.0) ||
                     (distFromVwapPct <= -2.2 && rsi <= 33 && stochRsi.k <= dynamicStochCeiling) ||
                     (rsi <= Math.max(27, 32 - macro.btcStressIndex * 5) && stochRsi.k <= 15);
@@ -4036,19 +4054,24 @@ export class TrailingMasterBot {
                 if (aiCalDip?.targetFloorPrice && aiCalDip.targetFloorPrice > 0 && curPrice > aiCalDip.targetFloorPrice * 1.008) {
                     continue;
                 }
-                // Prohibido armar compra si queda más de 1.25% de vacío hacia el piso de 24h (salvo sobreventa extrema RSI <= 28)
-                if (downsideToFloorScanPct > 1.25 && rsi > 28) {
+                // Prohibido armar compra si queda más de 1.25% de vacío hacia el piso de 24h (salvo sobreventa extrema RSI <= 28 o Acumulación Pre-Expansión)
+                if (!isPreExpansionAccumDip && downsideToFloorScanPct > 1.25 && rsi > 28) {
                     continue;
                 }
-                // 🛡️ ESCUDO DE MEMORIA MULTIDÍA (4 DÍAS): Prohibido comprar arriba del piso recurrente de los últimos 4 días (ej. comprar BTC en $62k cuando toda la semana bajó a $59k)
+                // 🛡️ ESCUDO DE MEMORIA MULTIDÍA (4 DÍAS): Prohibido comprar arriba del piso recurrente de los últimos 4 días (en Pre-Expansión permite hasta mitad inferior 55%)
                 const fibPosition4dScan = (high4dScan - structuralFloor4dScan) > 0 ? Math.max(0, (curPrice - structuralFloor4dScan) / (high4dScan - structuralFloor4dScan)) : 0.5;
                 const downsideTo4dFloorScanPct = curPrice > 0 ? Math.max(0, ((curPrice - structuralFloor4dScan) / curPrice) * 100) : 0;
-                if ((fibPosition4dScan > 0.30 || downsideTo4dFloorScanPct > 2.1) && rsi > 27) {
+                if (isPreExpansionAccumDip) {
+                    if (fibPosition4dScan > 0.55) {
+                        continue;
+                    }
+                }
+                else if ((fibPosition4dScan > 0.30 || downsideTo4dFloorScanPct > 2.1) && rsi > 27) {
                     continue;
                 }
                 const isDip = isMeme
                     ? isMemeExtremeDip
-                    : (isStandardDip || isWickRebound || isWaveReentryDip || isBullishPullbackDip || isCompressedRangeDip);
+                    : (isStandardDip || isWickRebound || isWaveReentryDip || isBullishPullbackDip || isCompressedRangeDip || isPreExpansionAccumDip);
                 if (isDip) {
                     this.buyWatches.set(sym, {
                         symbol: sym,
