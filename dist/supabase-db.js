@@ -208,8 +208,6 @@ export class SupabaseDbService {
                 strategy: pos.strategy || "trailing_rebound",
                 custom_callback_pct: pos.customCallbackPct ?? null,
                 custom_timeframe: pos.customTimeframe ?? null,
-                custom_min_gain_pct: pos.customMinGainPct ?? null,
-                locked_floor_gain_pct: pos.lockedFloorGainPct ?? null,
                 partial_profit_taken: pos.partialProfitTaken === true,
                 updated_at: new Date().toISOString()
             };
