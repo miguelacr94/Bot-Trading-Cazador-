@@ -2051,7 +2051,7 @@ export class TrailingMasterBot {
             const opp = this.pendingOpportunity;
             this.pendingOpportunity = null;
             this.savePendingOpportunity();
-            if (this.controls.autoPilot) {
+            if (this.controls.autoPilot && !opp.manualOnly) {
                 console.log(`⚡ [AUTO-PILOTO] Tiempo de 3 min agotado. Ejecutando automáticamente ${opp.strategyName} en ${opp.symbol}...`);
                 await this.notifier.send(`⚡ <b>[AUTO-PILOTO: DECISIÓN INTELIGENTE EJECUTADA]</b> 🤖\n\n` +
                     `⏱️ Tiempo de espera agotado sin respuesta.\n` +
@@ -2065,7 +2065,7 @@ export class TrailingMasterBot {
             }
             else {
                 console.log(`⌛ [MODO MANUAL] Tiempo agotado. Oportunidad en ${opp.symbol} descartada.`);
-                await this.notifier.send(`⌛ <i>Tiempo de espera agotado. Oportunidad en ${opp.symbol} descartada (Modo Manual).</i>`);
+                await this.notifier.send(`⌛ <i>Tiempo de espera agotado. Oportunidad sugerida en ${opp.symbol} descartada sin ejecutar compra.</i>`);
             }
         }
     }
@@ -2100,7 +2100,14 @@ export class TrailingMasterBot {
         return false;
     }
     async notifyOpportunity(opp) {
-        const mins = Math.round(this.controls.approvalTimeoutSec / 60);
+        const mins = opp.manualOnly
+            ? Math.max(1, Math.round((opp.expiresAt - opp.createdAt) / 60000))
+            : Math.round(this.controls.approvalTimeoutSec / 60);
+        const modeNote = opp.manualOnly
+            ? "⏸️ Detectado en Hora Pausa: Requiere tu aprobación explícita (NO comprará sola si no respondes)."
+            : (this.controls.autoPilot
+                ? `Modo Autónomo ACTIVO: Si no respondes en ${mins} min, el bot ejecutará automáticamente la recomendación.`
+                : "Modo Manual ACTIVO: Esperará tu aprobación explícita.");
         const alertMsg = `🎯 <b>¡NUEVA OPORTUNIDAD DETECTADA!</b> 💡\n\n` +
             `• <b>Moneda:</b> <b>${opp.symbol}</b>\n` +
             `• 🏛️ <b>Estrategia recomendada:</b> <b>${opp.strategyName}</b>\n` +
@@ -2110,7 +2117,7 @@ export class TrailingMasterBot {
             `<b>¿Qué deseas hacer?</b>\n` +
             `👉 /aprobar — <i>Ejecutar [${opp.strategyName}]</i>\n` +
             `👉 /ignorar — <i>Descartar oportunidad</i>\n\n` +
-            `🤖 <i>${this.controls.autoPilot ? `Modo Autónomo ACTIVO: Si no respondes en ${mins} min, el bot ejecutará automáticamente la recomendación.` : "Modo Manual ACTIVO: Esperará tu aprobación explícita."}</i>`;
+            `🤖 <i>${modeNote}</i>`;
         const buttons = [
             [
                 { text: `✅ Aprobar [${opp.strategyName}]`, callback_data: "/aprobar" },
@@ -2119,6 +2126,88 @@ export class TrailingMasterBot {
         ];
         await this.notifier.send(alertMsg, buttons);
         console.log(alertMsg.replace(/<[^>]*>/g, ""));
+    }
+    lastPauseSuggestionTime = 0;
+    /**
+     * 📡 RADAR DE OPORTUNIDADES EN HORA PAUSA (ALERTA INTERACTIVA EN TELEGRAM):
+     * Durante pausas horarias (09:00-11:30 AM / 04:15-06:15 PM), el bot NO compra en automático,
+     * pero si detecta un suelo claro con compras reales entrando (CVD >= 55%), notifica a Telegram
+     * con botón de aprobación manual (lote 50/50) para no perder oportunidades reales.
+     */
+    async scanPauseOpportunitiesForTelegram(botSpendableUsdt, activeSymbols) {
+        try {
+            if (this.pendingOpportunity)
+                return;
+            if (botSpendableUsdt < 25)
+                return;
+            const now = Date.now();
+            if (now - this.lastPauseSuggestionTime < 30 * 60 * 1000)
+                return; // Máx 1 alerta cada 30 min
+            // Verificar que BTC no esté en desplome libre (CVD 10m >= 50%)
+            const btcK5 = await this.client.klines("BTCUSDT", "5m", { limit: 3 });
+            const bLast = btcK5.data[btcK5.data.length - 1];
+            const bPrev = btcK5.data[btcK5.data.length - 2];
+            const bTot = parseFloat(bLast[7] || "0") + parseFloat(bPrev[7] || "0");
+            const bBuy = parseFloat(bLast[10] || "0") + parseFloat(bPrev[10] || "0");
+            const btcCvd = bTot > 0 ? (bBuy / bTot) * 100 : 50;
+            if (btcCvd < 50)
+                return;
+            let best = null;
+            for (const sym of this.coreWatchlist) {
+                if (activeSymbols.has(sym))
+                    continue;
+                try {
+                    const [t24Res, k15Res, k5Res] = await Promise.all([
+                        this.client.ticker24hr(sym),
+                        this.client.klines(sym, "15m", { limit: 22 }),
+                        this.client.klines(sym, "5m", { limit: 3 })
+                    ]);
+                    const curPrice = parseFloat(t24Res.data.lastPrice || "0");
+                    const high24 = parseFloat(t24Res.data.highPrice || "0");
+                    const low24 = parseFloat(t24Res.data.lowPrice || "0");
+                    if (curPrice <= 0 || high24 <= low24)
+                        continue;
+                    const fib24h = (curPrice - low24) / (high24 - low24);
+                    const upsideGapPct = ((high24 - curPrice) / curPrice) * 100;
+                    const closes15 = k15Res.data.map((k) => parseFloat(k[4]));
+                    const rsi15 = this.calculateRSI(closes15, 14);
+                    const kLast = k5Res.data[k5Res.data.length - 1];
+                    const kPrev = k5Res.data[k5Res.data.length - 2];
+                    const tq = parseFloat(kLast[7] || "0") + parseFloat(kPrev[7] || "0");
+                    const bq = parseFloat(kLast[10] || "0") + parseFloat(kPrev[10] || "0");
+                    const cvd10 = tq > 0 ? (bq / tq) * 100 : 50;
+                    if (fib24h <= 0.25 && rsi15 <= 42 && cvd10 >= 55 && upsideGapPct >= 2.0) {
+                        const score = upsideGapPct * (cvd10 / 50) * (1 - fib24h);
+                        if (!best || score > best.score) {
+                            best = { sym, curPrice, fib24h, upsideGapPct, rsi15, cvd10, score };
+                        }
+                    }
+                }
+                catch { }
+            }
+            if (!best)
+                return;
+            this.lastPauseSuggestionTime = now;
+            const suggestedAmount = Math.min(35, Math.max(20, Math.floor(botSpendableUsdt * 0.50)));
+            const opp = {
+                id: `pause_${best.sym}_${now}`,
+                symbol: best.sym,
+                strategy: "trailing_rebound",
+                strategyName: "Compra Sugerida (Hora Pausa)",
+                reason: `Piso detectado en Hora Pausa | Rango 24h: ${(best.fib24h * 100).toFixed(0)}% | RSI 15m: ${best.rsi15.toFixed(1)} | CVD Compras: ${best.cvd10.toFixed(0)}% | Brecha al techo: +${best.upsideGapPct.toFixed(2)}% (BTC CVD ${btcCvd.toFixed(0)}%). Lote sugerido 50/50.`,
+                amount: suggestedAmount,
+                curPrice: best.curPrice,
+                createdAt: now,
+                expiresAt: now + 10 * 60 * 1000, // 10 min para aprobar manualmente
+                manualOnly: true
+            };
+            this.pendingOpportunity = opp;
+            this.savePendingOpportunity();
+            await this.notifyOpportunity(opp);
+        }
+        catch (e) {
+            console.error("Error en scanPauseOpportunitiesForTelegram:", e.message);
+        }
     }
     async executeSmartDca(pos, usdtAmount) {
         try {
@@ -7084,7 +7173,10 @@ export class TrailingMasterBot {
             // 2. Evaluar oportunidades de compra respetando Horas Piso, Horas Pausa y Excepción por Evento Atípico
             const pauseWin = this.isHistoricalPauseWindow();
             if (pauseWin.paused) {
-                console.log(`${pauseWin.reason} (Vigilando únicamente Eventos Atípicos / Flash Crash >= -5.8% con RSI <= 26).`);
+                console.log(`${pauseWin.reason} (Vigilando Eventos Atípicos y Sugerencias Manuales por Telegram).`);
+                if (botSpendableUsdt >= 25 && !this.pendingOpportunity && uniqueActiveCount < maxUniqueCoins) {
+                    await this.scanPauseOpportunitiesForTelegram(botSpendableUsdt, activeSymbols);
+                }
             }
             if (botSpendableUsdt >= this.minUsdtToTrade && !this.pendingOpportunity) {
                 const secondaryPoolUsdt = Math.max(0, Math.round(sessionPlan.spendableUsdt * 100) / 100);
