@@ -2129,12 +2129,12 @@ export class TrailingMasterBot {
     }
     lastPauseSuggestionTime = 0;
     /**
-     * 📡 RADAR DE OPORTUNIDADES EN HORA PAUSA (ALERTA INTERACTIVA EN TELEGRAM):
-     * Durante pausas horarias (09:00-11:30 AM / 04:15-06:15 PM), el bot NO compra en automático,
-     * pero si detecta un suelo claro con compras reales entrando (CVD >= 55%), notifica a Telegram
-     * con botón de aprobación manual (lote 50/50) para no perder oportunidades reales.
+     * 📡 RADAR DE OPORTUNIDADES BAJO LÍMITE HORARIO/CALENDARIO (ALERTA INTERACTIVA EN TELEGRAM):
+     * Cuando el bot está esperando una hora (ej. Pausa hasta 11:30 AM, Pausa 4:15-6:15 PM, Reserva o Martes/Jueves),
+     * NO compra solo, pero si detecta una oportunidad clara en zona baja con compras reales (CVD >= 58%),
+     * te pregunta por Telegram indicando qué límite está activo para que decidas si adelantarte con 1 clic.
      */
-    async scanPauseOpportunitiesForTelegram(botSpendableUsdt, activeSymbols) {
+    async scanPauseOpportunitiesForTelegram(botSpendableUsdt, activeSymbols, limitReason) {
         try {
             if (this.pendingOpportunity)
                 return;
@@ -2143,14 +2143,14 @@ export class TrailingMasterBot {
             const now = Date.now();
             if (now - this.lastPauseSuggestionTime < 30 * 60 * 1000)
                 return; // Máx 1 alerta cada 30 min
-            // Verificar que BTC no esté en desplome libre (CVD 10m >= 50%)
+            // Verificar que BTC esté estable o absorbiendo (CVD 10m >= 52%)
             const btcK5 = await this.client.klines("BTCUSDT", "5m", { limit: 3 });
             const bLast = btcK5.data[btcK5.data.length - 1];
             const bPrev = btcK5.data[btcK5.data.length - 2];
             const bTot = parseFloat(bLast[7] || "0") + parseFloat(bPrev[7] || "0");
             const bBuy = parseFloat(bLast[10] || "0") + parseFloat(bPrev[10] || "0");
             const btcCvd = bTot > 0 ? (bBuy / bTot) * 100 : 50;
-            if (btcCvd < 50)
+            if (btcCvd < 52)
                 return;
             let best = null;
             for (const sym of this.coreWatchlist) {
@@ -2176,7 +2176,7 @@ export class TrailingMasterBot {
                     const tq = parseFloat(kLast[7] || "0") + parseFloat(kPrev[7] || "0");
                     const bq = parseFloat(kLast[10] || "0") + parseFloat(kPrev[10] || "0");
                     const cvd10 = tq > 0 ? (bq / tq) * 100 : 50;
-                    if (fib24h <= 0.25 && rsi15 <= 42 && cvd10 >= 55 && upsideGapPct >= 2.0) {
+                    if (fib24h <= 0.32 && rsi15 <= 55 && cvd10 >= 58 && upsideGapPct >= 2.0) {
                         const score = upsideGapPct * (cvd10 / 50) * (1 - fib24h);
                         if (!best || score > best.score) {
                             best = { sym, curPrice, fib24h, upsideGapPct, rsi15, cvd10, score };
@@ -2193,8 +2193,8 @@ export class TrailingMasterBot {
                 id: `pause_${best.sym}_${now}`,
                 symbol: best.sym,
                 strategy: "trailing_rebound",
-                strategyName: "Compra Sugerida (Hora Pausa)",
-                reason: `Piso detectado en Hora Pausa | Rango 24h: ${(best.fib24h * 100).toFixed(0)}% | RSI 15m: ${best.rsi15.toFixed(1)} | CVD Compras: ${best.cvd10.toFixed(0)}% | Brecha al techo: +${best.upsideGapPct.toFixed(2)}% (BTC CVD ${btcCvd.toFixed(0)}%). Lote sugerido 50/50.`,
+                strategyName: "Compra Anticipada Sugerida",
+                reason: `⏳ Límite activo: ${limitReason}. ¿Quieres adelantarte ahora? | Rango 24h: ${(best.fib24h * 100).toFixed(0)}% | RSI 15m: ${best.rsi15.toFixed(1)} | CVD Compras: ${best.cvd10.toFixed(0)}% | Brecha al techo: +${best.upsideGapPct.toFixed(2)}% (BTC CVD ${btcCvd.toFixed(0)}%). Lote 50/50.`,
                 amount: suggestedAmount,
                 curPrice: best.curPrice,
                 createdAt: now,
@@ -7172,11 +7172,20 @@ export class TrailingMasterBot {
             await this.runAutonomousAiBenchmarkAudit(false, botSpendableUsdt);
             // 2. Evaluar oportunidades de compra respetando Horas Piso, Horas Pausa y Excepción por Evento Atípico
             const pauseWin = this.isHistoricalPauseWindow();
+            const calRegimeNowLoop = this.get5YearCalendarRegime();
+            const isScheduleLimited = pauseWin.paused ||
+                calRegimeNowLoop.regimeKey === "MARTES_JUEVES_EXPANSION" ||
+                (sessionPlan.reservedUsdt > 0 && sessionPlan.spendableUsdt < this.minUsdtToTrade);
             if (pauseWin.paused) {
                 console.log(`${pauseWin.reason} (Vigilando Eventos Atípicos y Sugerencias Manuales por Telegram).`);
-                if (botSpendableUsdt >= 25 && !this.pendingOpportunity && uniqueActiveCount < maxUniqueCoins) {
-                    await this.scanPauseOpportunitiesForTelegram(botSpendableUsdt, activeSymbols);
-                }
+            }
+            if (isScheduleLimited && botSpendableUsdt >= 25 && !this.pendingOpportunity && uniqueActiveCount < maxUniqueCoins) {
+                const limitMsg = pauseWin.paused
+                    ? pauseWin.reason
+                    : (calRegimeNowLoop.regimeKey === "MARTES_JUEVES_EXPANSION"
+                        ? calRegimeNowLoop.label
+                        : `Reserva horaria activa (${sessionPlan.sessionTitle})`);
+                await this.scanPauseOpportunitiesForTelegram(botSpendableUsdt, activeSymbols, limitMsg);
             }
             if (botSpendableUsdt >= this.minUsdtToTrade && !this.pendingOpportunity) {
                 const secondaryPoolUsdt = Math.max(0, Math.round(sessionPlan.spendableUsdt * 100) / 100);
