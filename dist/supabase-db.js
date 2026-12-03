@@ -115,6 +115,7 @@ export class SupabaseDbService {
                 autoPilot: controls.autoPilot !== false,
                 aiEnabled: controls.aiEnabled === true,
                 symbolTimeframes: controls.symbolTimeframes || controls.strategySettings?.symbolTimeframes || {},
+                symbolMinGains: controls.strategySettings?.symbolMinGains || {},
                 rejectedSuggestions: controls.rejectedSuggestions || controls.strategySettings?.rejectedSuggestions || {},
                 marketRanges: controls.marketRanges || controls.strategySettings?.marketRanges || {},
                 coreWatchlist,

@@ -2939,13 +2939,18 @@ export class TrailingMasterBot {
                 // 🛡️ CANDADO AUTOMÁTICO CERO DEVOLUCIÓN (RATCHET FLOOR):
                 // Prohibido activar candados con ganancias microscópicas (< +0.80% bruto) que vendan por centavos ($0.004 - $0.03).
                 // Solo se arma cuando la posición ya superó >= +0.82% bruto (garantizando un piso mínimo de +0.58% bruto / ~+0.38% neto real).
+                const cloudMinGain = this.controls.strategySettings?.symbolMinGains?.[actualSymbol];
+                const effectiveCustomMinGain = pos.customMinGainPct || (typeof cloudMinGain === "number" && cloudMinGain > 0 ? cloudMinGain : undefined);
                 const currentPeakGain = pos.highestPrice > pos.buyPrice
                     ? Math.max(gainPct, ((pos.highestPrice - pos.buyPrice) / pos.buyPrice) * 100)
                     : gainPct;
-                const minPeakToArmRatchet = Math.max(0.82, pos.customMinGainPct || 0);
+                const minPeakToArmRatchet = Math.max(0.82, effectiveCustomMinGain || 0);
                 let autoRatchetFloor = 0;
                 if (currentPeakGain >= minPeakToArmRatchet) {
-                    if (currentPeakGain >= 2.50)
+                    if (effectiveCustomMinGain && effectiveCustomMinGain >= 2.50) {
+                        autoRatchetFloor = Number((currentPeakGain - 0.50).toFixed(2));
+                    }
+                    else if (currentPeakGain >= 2.50)
                         autoRatchetFloor = 2.10;
                     else if (currentPeakGain >= 1.85)
                         autoRatchetFloor = 1.50;
@@ -2959,7 +2964,7 @@ export class TrailingMasterBot {
                 // Si tenía un piso < 0.58% de la versión anterior y aún no ha llegado a su meta real, limpiarlo para no disparar ventas de centavos
                 if (pos.lockedFloorGainPct && pos.lockedFloorGainPct < 0.58 && currentPeakGain < minPeakToArmRatchet) {
                     pos.lockedFloorGainPct = undefined;
-                    if (gainPct < (pos.customMinGainPct || 0.65))
+                    if (gainPct < (effectiveCustomMinGain || 0.65))
                         pos.activated = false;
                     this.saveTrailingPositions();
                 }
@@ -2972,14 +2977,14 @@ export class TrailingMasterBot {
                     this.saveTrailingPositions();
                 }
                 // Activación de Trailing: mínimo +0.68% bruto (+0.75% en rescate de posición estancada >= 18h para destrabar capital en verde)
-                let activationTarget = pos.customMinGainPct || 0.68;
-                if (pos.strategy === "micro_grid" && !pos.customMinGainPct) {
+                let activationTarget = effectiveCustomMinGain || 0.68;
+                if (pos.strategy === "micro_grid" && !effectiveCustomMinGain) {
                     activationTarget = 0.58;
                 }
-                else if (isLot3 && (!pos.customMinGainPct || pos.customMinGainPct <= 0.8)) {
+                else if (isLot3 && (!effectiveCustomMinGain || effectiveCustomMinGain <= 0.8)) {
                     activationTarget = 0.85;
                 }
-                else if (isStagnantPosition && !pos.customMinGainPct) {
+                else if (isStagnantPosition && !effectiveCustomMinGain) {
                     activationTarget = 0.75;
                 }
                 if (gainPct >= activationTarget && !pos.activated) {
@@ -3049,7 +3054,7 @@ export class TrailingMasterBot {
                 // 💎 PASO A: VENTA PARCIAL 50/50 AL TOCAR PICO ALTO (Escalonada según la brecha de la moneda)
                 const partialTriggerPct = isMaxGap ? 3.10 : (isHighVolCoin ? 2.70 : 2.20);
                 const autoLockFloorPct = isMaxGap ? 2.25 : (isHighVolCoin ? 1.95 : 1.50);
-                if (!pos.customMinGainPct && pos.activated && gainPct >= partialTriggerPct && !pos.partialProfitTaken) {
+                if (!effectiveCustomMinGain && pos.activated && gainPct >= partialTriggerPct && !pos.partialProfitTaken) {
                     try {
                         const partialOk = await this.executePartialSell(pos, curPrice, 0.50);
                         if (!partialOk && (!pos.lockedFloorGainPct || pos.lockedFloorGainPct < autoLockFloorPct)) {
@@ -3066,7 +3071,7 @@ export class TrailingMasterBot {
                     const dropFromPeak = ((pos.highestPrice - curPrice) / pos.highestPrice) * 100;
                     const hitHardCap = gainPct >= TRAILING_HARD_CAP_PCT;
                     let callback = pos.strategy === "micro_grid" ? 0.12 : this.getCallbackPct(symbol, pos);
-                    let minGain = pos.customMinGainPct || (pos.strategy === "micro_grid" ? 0.58 : 0.72);
+                    let minGain = effectiveCustomMinGain || (pos.strategy === "micro_grid" ? 0.58 : 0.72);
                     // 🦎 ADAPTACIÓN CAMALEÓN DE SALIDA SEGÚN RÉGIMEN EN VIVO, HORAS TECHO Y CALENDARIO 5 AÑOS:
                     // • En Hora Techo Estadística (06:00-09:50 AM Pre-Drenaje NY, 15:30-16:45 Pre-Cierre NY, 22:45-00:30 Pico Asia, Viernes Mañana, Domingo CME):
                     //   ceñir callback a 0.14%-0.15% con ganancia >= +0.68% bruto para cosechar en la cima antes del retroceso programado.
@@ -3176,8 +3181,9 @@ export class TrailingMasterBot {
                             console.log(`🎯 [TECHO DE CANAL EN CIMA] ${symbol}: Precio $${curPrice} alcanzó pico $${pos.highestPrice} en zona de techo ($${ceilingPrice}) y retrocedió ${dropFromPeak.toFixed(2)}%. Cobrando en el punto más alto.`);
                         }
                     }
-                    // CANDADO FÉRREO: Prohibido vender con menos de +0.58% bruto (garantizando mínimo ~+0.38% a +0.50% neto real tras comisiones)
-                    const minAllowedExit = (isStagnantPosition || isHighEntryTrap || (pos.lockedFloorGainPct && pos.lockedFloorGainPct >= 0.58) || pos.strategy === "micro_grid") ? 0.58 : 0.65;
+                    // CANDADO FÉRREO: Prohibido vender con menos de +0.58% bruto (y respeta siempre el Rebote Mínimo personalizado del usuario)
+                    const baseMinAllowedExit = (isStagnantPosition || isHighEntryTrap || (pos.lockedFloorGainPct && pos.lockedFloorGainPct >= 0.58) || pos.strategy === "micro_grid") ? 0.58 : 0.65;
+                    const minAllowedExit = effectiveCustomMinGain ? Math.max(baseMinAllowedExit, effectiveCustomMinGain) : baseMinAllowedExit;
                     if ((hitCallback || hitHardCap || isRejectionWick || isOrderFlowExhaustion || hitChannelCeiling) && gainPct >= minAllowedExit) {
                         const reasonOverride = hitChannelCeiling ? "TECHO_CANAL_ALCANZADO" : (isOrderFlowExhaustion ? "DESCARGA_ORDER_FLOW" : (isRejectionWick ? "RECHAZO_MECHA" : (hitLockedFloor ? "CANDADO_CERO_DEVOLUCION" : undefined)));
                         console.log(`🏆 ¡CERRANDO EN GANANCIA! Venta en ${symbol} a ${curPrice} (+${gainPct.toFixed(2)}% | Pico: ${pos.highestPrice}) [${reasonOverride || 'TRAILING'}]`);

@@ -886,10 +886,20 @@ export class DashboardServer {
         const copRate = this.getCopRate();
         let totalInvested = 0;
         let positionsValue = 0;
+        let symMinGains = {};
+        try {
+            const ctrlFile = path.resolve(process.cwd(), ".strategy-controls.json");
+            if (fs.existsSync(ctrlFile)) {
+                const parsedCtrl = JSON.parse(fs.readFileSync(ctrlFile, "utf-8"));
+                symMinGains = parsedCtrl?.strategySettings?.symbolMinGains || {};
+            }
+        }
+        catch { }
         const positions = rawPositions.map(([symbolOrId, pos]) => {
             const sym = pos.symbol || symbolOrId.split("_")[0];
             const curPrice = this.prices[sym] || pos.buyPrice;
-            const minGainPct = pos.customMinGainPct || (pos.strategy === "cazador_weekend" ? 1.50 : 0.80);
+            const savedMinGain = pos.customMinGainPct || (typeof symMinGains[sym] === "number" ? symMinGains[sym] : undefined);
+            const minGainPct = savedMinGain || (pos.strategy === "cazador_weekend" ? 1.50 : 0.80);
             const target08 = pos.buyPrice * (1 + minGainPct / 100);
             let gainPct = ((curPrice - pos.buyPrice) / pos.buyPrice) * 100;
             const progressPct = ((curPrice - pos.buyPrice) / (target08 - pos.buyPrice)) * 100;
@@ -2230,6 +2240,13 @@ export class DashboardServer {
                             }));
                             return;
                         }
+                        const controls = await this.loadControls();
+                        if (!controls.strategySettings)
+                            controls.strategySettings = {};
+                        if (!controls.strategySettings.symbolMinGains)
+                            controls.strategySettings.symbolMinGains = {};
+                        controls.strategySettings.symbolMinGains[sym] = mgPct;
+                        await this.saveControls(controls);
                         await this.updatePositionCustomParams({
                             id: data.id,
                             symbol: sym,

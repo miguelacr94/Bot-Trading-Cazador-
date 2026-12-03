@@ -296,10 +296,10 @@
         </div>
         <div class="pos-mingain-pills" data-f="mgpills">
           <button class="mg-pill-btn" data-v="0.80">+0.8%</button>
-          <button class="mg-pill-btn" data-v="1.20">+1.2%</button>
           <button class="mg-pill-btn" data-v="1.50">+1.5%</button>
-          <button class="mg-pill-btn" data-v="2.00">+2.0%</button>
-          <button class="mg-pill-btn" data-v="2.80">+2.8%</button>
+          <button class="mg-pill-btn" data-v="2.50">+2.5%</button>
+          <button class="mg-pill-btn" data-v="3.50">+3.5%</button>
+          <button class="mg-pill-btn" data-v="5.00">+5.0%</button>
         </div>
       </div>
 
