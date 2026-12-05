@@ -358,12 +358,18 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
                     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
                     if (jsonMatch) {
                         const parsed = JSON.parse(jsonMatch[0]);
-                        const level = parsed.riskLevel === "PANICO_MACRO" || parsed.riskLevel === "CAUTELA"
+                        let level = parsed.riskLevel === "PANICO_MACRO" || parsed.riskLevel === "CAUTELA"
                             ? parsed.riskLevel
                             : "NORMAL";
+                        let score = Math.max(0, Math.min(100, Number(parsed.score || 20)));
+                        // Regla dura de seguridad: un desplome de BTC <= -10% en 24h o <= -3.5% en 1h SIEMPRE es PANICO_MACRO
+                        if (btcChange24hPct <= -10.0 || btcChange1hPct <= -3.5) {
+                            level = "PANICO_MACRO";
+                            score = Math.max(85, score);
+                        }
                         return {
                             riskLevel: level,
-                            score: Math.max(0, Math.min(100, Number(parsed.score || 20))),
+                            score,
                             summary: String(parsed.summary || "Evaluación macro completada.").trim(),
                             recommendedAction: String(parsed.recommendedAction || "Seguir protocolo del nivel.").trim(),
                             blockBuys: level === "PANICO_MACRO",

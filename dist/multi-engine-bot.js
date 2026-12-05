@@ -2627,8 +2627,9 @@ export class TrailingMasterBot {
     async checkSmartDcaOpportunities(usdt) {
         if (!this.controls.strategies.smart_dca)
             return false;
-        if (this.macroNewsState?.blockBuys) {
-            console.log(`🚨 [CENTINELA NOTICIAS MACRO] Smart DCA bloqueado (${this.macroNewsState.riskLevel}, score ${this.macroNewsState.score}/100).`);
+        const newsRisk = this.macroNewsState || this.controls.strategySettings?.macroNewsState;
+        if (newsRisk?.blockBuys || newsRisk?.riskLevel === "PANICO_MACRO" || newsRisk?.riskLevel === "CAUTELA") {
+            console.log(`🚨 [CENTINELA NOTICIAS MACRO] Smart DCA bloqueado (${newsRisk.riskLevel}, score ${newsRisk.score}/100).`);
             return false;
         }
         if (this.pendingOpportunity)
@@ -7403,8 +7404,8 @@ export class TrailingMasterBot {
                 if (!bought && this.controls.strategies.trailing_rebound && uniqueActiveCount < maxUniqueCoins && this.buyWatches.size > 0 && secondaryPoolUsdt >= this.minUsdtToTrade) {
                     bought = await this.checkBuyWatches(effectiveBotSpendable);
                 }
-                // Prioridad 2: Smart DCA (Refuerzo de Lote 2/3 en caídas profundas confirmadas; bloqueado en Veda de Viernes salvo caída extrema >= -6.5%)
-                const dcaTriggered = !bought && !pauseWin.paused && secondaryPoolUsdt >= this.minUsdtToTrade
+                // Prioridad 2: Smart DCA (Refuerzo de Lote 2/3 en caídas profundas confirmadas; bloqueado en Veda de Viernes o alerta macro)
+                const dcaTriggered = !bought && !pauseWin.paused && !newsBlocksBuys && secondaryPoolUsdt >= this.minUsdtToTrade
                     ? await this.checkSmartDcaOpportunities(secondaryPoolUsdt)
                     : false;
                 // Prioridad 3: Centinela Alpha (solo fuera de Horas Pausa)
