@@ -159,8 +159,13 @@
     if (d.recoveryTracker) {
       const pill = $("recovery-pill");
       if (pill) {
-        const pct = Math.min(100, (d.recoveryTracker.recoveredUsdt / d.recoveryTracker.targetUsdt) * 100);
-        pill.innerHTML = `🛡️ Recuperación: <b>${d.recoveryTracker.recoveredUsdt.toFixed(2)} / ${d.recoveryTracker.targetUsdt.toFixed(2)} USDT</b> (${pct.toFixed(0)}%)`;
+        const target = d.recoveryTracker.targetUsdt || 1;
+        const rec = d.recoveryTracker.recoveredUsdt || 0;
+        const pct = Math.min(100, (rec / target) * 100);
+        const label = d.recoveryTracker.crisisMode
+          ? `🛡️ Recuperación (${d.recoveryTracker.startedLabel || "Hoy"})`
+          : "🛡️ Recuperación";
+        pill.innerHTML = `${label}: <b>+${rec.toFixed(2)} / ${target.toFixed(2)} USDT</b> (${pct.toFixed(0)}%)`;
       }
     }
     const pf = d.portfolio;
@@ -3021,7 +3026,14 @@
       }
     }
     if (remEl) {
-      if (remainingToBreakeven <= 0) {
+      if (tracker.crisisMode) {
+        const sinceLbl = tracker.startedLabel || "5 dic 2026";
+        if (remainingToBreakeven <= 0) {
+          remEl.innerHTML = `<span style="color:#10b981; font-weight:700;">✅ ¡CRISIS DEL ${sinceLbl} 100% RECUPERADA! Ganancia neta desde hoy: +${(grossRec - historicalLoss).toFixed(2)} USDT</span>`;
+        } else {
+          remEl.innerHTML = `Faltan <b style="color:#fca5a5;">$${remainingToBreakeven.toFixed(2)} USDT</b> para recuperar la pérdida de hoy (${sinceLbl}) · <b>${tracker.tradesCount || 0}</b> rebotes cobrados desde hoy`;
+        }
+      } else if (remainingToBreakeven <= 0) {
         remEl.innerHTML = `<span style="color:#10b981; font-weight:700;">✅ ¡PÉRDIDAS ANTERIORES 100% SALDADAS! Generando beneficio puro (+${(grossRec - historicalLoss).toFixed(2)} USDT)</span>`;
       } else {
         remEl.innerHTML = `Faltan <b style="color:#fca5a5;">${remainingToBreakeven.toFixed(2)} USDT</b> para saldar errores pasados (${tracker.tradesCount || 0} operaciones cobradas)`;
