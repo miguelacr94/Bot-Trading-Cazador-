@@ -252,6 +252,134 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
         }
     }
     /**
+     * 📰 CENTINELA DE NOTICIAS MACRO CON IA (RSS CoinDesk + CoinTelegraph + Gemini Flash):
+     * Lee titulares reales en vivo cada 4 horas (o de emergencia si BTC cae >= -2.5% en 1h),
+     * clasifica el riesgo en NORMAL / CAUTELA / PANICO_MACRO y ajusta automáticamente el bot.
+     */
+    async evaluateLiveMacroNews(btcChange1hPct, btcChange24hPct) {
+        const fetchRssTitles = async (url) => {
+            try {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 6000);
+                const res = await fetch(url, { signal: controller.signal });
+                clearTimeout(timer);
+                const xml = await res.text();
+                return [...xml.matchAll(/<item>[\s\S]*?<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/gi)]
+                    .map((m) => m[1].replace(/\s+/g, " ").trim())
+                    .filter((t) => t.length > 10)
+                    .slice(0, 8);
+            }
+            catch {
+                return [];
+            }
+        };
+        const [cdTitles, ctTitles] = await Promise.all([
+            fetchRssTitles("https://www.coindesk.com/arc/outboundfeeds/rss/"),
+            fetchRssTitles("https://cointelegraph.com/rss")
+        ]);
+        const headlines = [...cdTitles, ...ctTitles].slice(0, 15);
+        // Fallback determinístico por palabras clave si Gemini no está disponible o falla cuota
+        const buildFallback = () => {
+            const joined = headlines.join(" | ").toLowerCase();
+            const panicWords = ["margin call", "nosedive", "crash", "plunge", "liquidation", "hack", "quantum", "nsa", "bankrupt", "insolvent", "war", "ban"];
+            const cautionWords = ["outflow", "fed", "inflation", "tariff", "lawsuit", "sec", "fincen", "sell-off", "falls below", "tumble"];
+            const panicHits = panicWords.filter((w) => joined.includes(w));
+            const cautionHits = cautionWords.filter((w) => joined.includes(w));
+            if (btcChange24hPct <= -9.0 || panicHits.length >= 2) {
+                return {
+                    riskLevel: "PANICO_MACRO",
+                    score: 85,
+                    summary: `Detectado entorno crítico en titulares (${panicHits.slice(0, 3).join(", ") || "caída extrema BTC"}) con BTC ${btcChange24hPct.toFixed(1)}% en 24h.`,
+                    recommendedAction: "Bloquear compras automáticas hasta que se calme el pánico.",
+                    blockBuys: true,
+                    lotSizeMultiplier: 0,
+                    extraDropRequiredPct: 4.0,
+                    headlinesCount: headlines.length,
+                    updatedAt: Date.now()
+                };
+            }
+            if (btcChange24hPct <= -4.5 || btcChange1hPct <= -2.0 || panicHits.length === 1 || cautionHits.length >= 2) {
+                return {
+                    riskLevel: "CAUTELA",
+                    score: 55,
+                    summary: `Señales de tensión en noticias (${[...panicHits, ...cautionHits].slice(0, 3).join(", ") || "volatilidad BTC"}).`,
+                    recommendedAction: "Reducir tamaño de lotes al 50% y exigir mayor descuento.",
+                    blockBuys: false,
+                    lotSizeMultiplier: 0.5,
+                    extraDropRequiredPct: 1.5,
+                    headlinesCount: headlines.length,
+                    updatedAt: Date.now()
+                };
+            }
+            return {
+                riskLevel: "NORMAL",
+                score: 20,
+                summary: "Sin noticias sistémicas críticas detectadas en los titulares recientes.",
+                recommendedAction: "Operación estándar según calendario y sesiones.",
+                blockBuys: false,
+                lotSizeMultiplier: 1.0,
+                extraDropRequiredPct: 0,
+                headlinesCount: headlines.length,
+                updatedAt: Date.now()
+            };
+        };
+        const apiKey = this.getApiKey();
+        if (!apiKey || apiKey.length <= 10 || headlines.length === 0) {
+            return buildFallback();
+        }
+        const prompt = `Eres un analista de riesgo macro cripto para un bot de Binance Spot.\n` +
+            `Contexto de mercado ahora: BTC 1h=${btcChange1hPct.toFixed(2)}% | BTC 24h=${btcChange24hPct.toFixed(2)}%.\n` +
+            `Titulares en vivo (CoinDesk y CoinTelegraph):\n` +
+            headlines.map((h, i) => `${i + 1}. ${h}`).join("\n") + "\n\n" +
+            `Clasifica el riesgo macro actual en EXACTAMENTE UNO de estos niveles:\n` +
+            `- "NORMAL" (score 0-35): noticias rutinarias, sin riesgo sistémico.\n` +
+            `- "CAUTELA" (score 36-70): salidas fuertes de ETFs, tensión FED/macro, presión regulatoria o volatilidad elevada.\n` +
+            `- "PANICO_MACRO" (score 71-100): desplome en curso, margin calls masivos, alerta criptográfica/cuántica, hackeo grave de exchange, quiebra o crisis geopolítica severa.\n\n` +
+            `Responde SOLO un JSON válido con esta estructura exacta:\n` +
+            `{"riskLevel":"NORMAL|CAUTELA|PANICO_MACRO","score":0,"summary":"resumen en español de máximo 2 líneas","recommendedAction":"acción concreta en 1 línea"}`;
+        const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+        for (const model of models) {
+            try {
+                const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        contents: [{ role: "user", parts: [{ text: prompt }] }],
+                        generationConfig: {
+                            temperature: 0.1,
+                            maxOutputTokens: 400,
+                            responseMimeType: "application/json"
+                        }
+                    })
+                });
+                const data = await res.json();
+                const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (rawText) {
+                    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+                    if (jsonMatch) {
+                        const parsed = JSON.parse(jsonMatch[0]);
+                        const level = parsed.riskLevel === "PANICO_MACRO" || parsed.riskLevel === "CAUTELA"
+                            ? parsed.riskLevel
+                            : "NORMAL";
+                        return {
+                            riskLevel: level,
+                            score: Math.max(0, Math.min(100, Number(parsed.score || 20))),
+                            summary: String(parsed.summary || "Evaluación macro completada.").trim(),
+                            recommendedAction: String(parsed.recommendedAction || "Seguir protocolo del nivel.").trim(),
+                            blockBuys: level === "PANICO_MACRO",
+                            lotSizeMultiplier: level === "PANICO_MACRO" ? 0 : (level === "CAUTELA" ? 0.5 : 1.0),
+                            extraDropRequiredPct: level === "PANICO_MACRO" ? 4.0 : (level === "CAUTELA" ? 1.5 : 0),
+                            headlinesCount: headlines.length,
+                            updatedAt: Date.now()
+                        };
+                    }
+                }
+            }
+            catch { }
+        }
+        return buildFallback();
+    }
+    /**
      * Generador de respuesta cuantitativa autónoma cuando la cuota externa de LLM está ocupada.
      * Proporciona un diagnóstico certero y en tiempo real basado en métricas matemáticas del bot.
      */

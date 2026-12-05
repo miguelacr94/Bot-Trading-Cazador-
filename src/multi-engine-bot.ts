@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { FuturesEngine } from "./futures-engine.js";
 import { DashboardServer } from "./dashboard-server.js";
 import { Spot } from "@binance/connector";
-import { AiCopilot, BotContextSnapshot } from "./ai-copilot.js";
+import { AiCopilot, BotContextSnapshot, MacroNewsAssessment } from "./ai-copilot.js";
 import * as dotenv from "dotenv";
 import * as fs from "fs";
 import * as path from "path";
@@ -2526,6 +2526,71 @@ export class TrailingMasterBot {
   }
 
   private lastPauseSuggestionTime = 0;
+  private lastNewsCheckTime = 0;
+  private macroNewsState: MacroNewsAssessment | null = null;
+
+  /**
+   * 📰 CENTINELA DE NOTICIAS MACRO (CADA 4 HORAS O EMERGENCIA SI BTC CAE >= -2.5% EN 1H):
+   * Consulta titulares reales con Gemini IA y ajusta parámetros automáticamente (NORMAL / CAUTELA / PANICO_MACRO).
+   */
+  private async checkMacroNewsSentinel(): Promise<void> {
+    try {
+      const now = Date.now();
+      const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
+      const EMERGENCY_COOLDOWN_MS = 45 * 60 * 1000;
+
+      // Leer cambio 1h y 24h de BTC para saber si hay emergencia súbita
+      let btcChange1h = 0;
+      let btcChange24h = 0;
+      try {
+        const [k1h, t24] = await Promise.all([
+          this.client.klines("BTCUSDT", "1h", { limit: 2 }),
+          this.client.ticker24hr("BTCUSDT")
+        ]);
+        const last1h = k1h.data[k1h.data.length - 1];
+        const o1h = parseFloat(last1h[1] || "0");
+        const c1h = parseFloat(last1h[4] || "0");
+        if (o1h > 0) btcChange1h = ((c1h - o1h) / o1h) * 100;
+        btcChange24h = parseFloat(t24.data.priceChangePercent || "0");
+      } catch {}
+
+      const isEmergencyDrop = btcChange1h <= -2.5 && (now - this.lastNewsCheckTime >= EMERGENCY_COOLDOWN_MS);
+      const isScheduledCheck = (now - this.lastNewsCheckTime >= FOUR_HOURS_MS);
+      if (!isScheduledCheck && !isEmergencyDrop) return;
+
+      this.lastNewsCheckTime = now;
+      const prevLevel = this.macroNewsState?.riskLevel || this.controls.strategySettings?.macroNewsState?.riskLevel || "NORMAL";
+      const assessment = await this.aiCopilot.evaluateLiveMacroNews(btcChange1h, btcChange24h);
+      this.macroNewsState = assessment;
+
+      if (!this.controls.strategySettings) this.controls.strategySettings = {};
+      this.controls.strategySettings.macroNewsState = assessment;
+      this.saveStrategyControls();
+
+      console.log(`📰 [CENTINELA NOTICIAS IA] Nivel: ${assessment.riskLevel} (${assessment.score}/100) | Lotes x${assessment.lotSizeMultiplier} | Compras bloqueadas: ${assessment.blockBuys} | ${assessment.summary}`);
+
+      // Notificar por Telegram si hay CAUTELA, PANICO_MACRO o recuperación desde PANICO_MACRO a NORMAL (cero spam en días normales)
+      const shouldNotify =
+        assessment.riskLevel === "PANICO_MACRO" ||
+        (assessment.riskLevel === "CAUTELA" && prevLevel !== "CAUTELA") ||
+        (prevLevel === "PANICO_MACRO" && assessment.riskLevel === "NORMAL") ||
+        isEmergencyDrop;
+
+      if (shouldNotify) {
+        const icon = assessment.riskLevel === "PANICO_MACRO" ? "🚨🔴" : (assessment.riskLevel === "CAUTELA" ? "⚠️🟠" : "✅🟢");
+        const triggerTag = isEmergencyDrop ? " (Disparo de Emergencia por caída BTC 1h)" : " (Revisión periódica 4h)";
+        await this.notifier.send(
+          `${icon} <b>[CENTINELA DE NOTICIAS IA: ${assessment.riskLevel}]</b>${triggerTag}\n\n` +
+          `• 📊 <b>Nivel de Riesgo:</b> <b>${assessment.score}/100</b> (BTC 1h: ${btcChange1h.toFixed(2)}% | 24h: ${btcChange24h.toFixed(2)}%)\n` +
+          `• 📰 <b>Resumen de Noticias (${assessment.headlinesCount} titulares):</b>\n<i>${assessment.summary}</i>\n` +
+          `• ⚙️ <b>Ajuste Automático del Bot:</b> ${assessment.blockBuys ? "🛑 <b>COMPRAS AUTOMÁTICAS BLOQUEADAS</b> (protegiendo USDT)" : (assessment.lotSizeMultiplier < 1 ? "🛡️ <b>Lotes reducidos al 50%</b> y filtro reforzado" : "🟢 Operación normal restaurada")}\n` +
+          `• 💡 <b>Recomendación:</b> ${assessment.recommendedAction}`
+        );
+      }
+    } catch (e: any) {
+      console.error("Error en checkMacroNewsSentinel:", e.message);
+    }
+  }
 
   /**
    * 📡 RADAR DE OPORTUNIDADES BAJO LÍMITE HORARIO/CALENDARIO (ALERTA INTERACTIVA EN TELEGRAM):
@@ -8058,6 +8123,12 @@ export class TrailingMasterBot {
       // Compara precios en vivo vs cierre del viernes, envía reporte a Telegram cada 2h (o en hitos de caída) y ejecuta compras en el piso.
       await this.runAutonomousAiBenchmarkAudit(false, botSpendableUsdt);
 
+      // 📰 CENTINELA DE NOTICIAS MACRO CON IA (cada 4h o emergencia si BTC cae >= -2.5% en 1h)
+      await this.checkMacroNewsSentinel();
+      const newsRisk = this.macroNewsState || this.controls.strategySettings?.macroNewsState;
+      const newsBlocksBuys = newsRisk?.riskLevel === "PANICO_MACRO" || newsRisk?.blockBuys === true;
+      const newsLotMult = typeof newsRisk?.lotSizeMultiplier === "number" ? newsRisk.lotSizeMultiplier : 1.0;
+
       // 2. Evaluar oportunidades de compra respetando Horas Piso, Horas Pausa y Excepción por Evento Atípico
       const pauseWin = this.isHistoricalPauseWindow();
       const calRegimeNowLoop = this.get5YearCalendarRegime();
@@ -8065,10 +8136,12 @@ export class TrailingMasterBot {
         pauseWin.paused ||
         calRegimeNowLoop.regimeKey === "MARTES_JUEVES_EXPANSION" ||
         (sessionPlan.reservedUsdt > 0 && sessionPlan.spendableUsdt < this.minUsdtToTrade);
-      if (pauseWin.paused) {
+      if (newsBlocksBuys) {
+        console.log(`🚨 [ESCUDO NOTICIAS IA: PANICO_MACRO] Compras automáticas bloqueadas (${newsRisk?.summary || "riesgo macro crítico"}).`);
+      } else if (pauseWin.paused) {
         console.log(`${pauseWin.reason} (Vigilando Eventos Atípicos y Sugerencias Manuales por Telegram).`);
       }
-      if (isScheduleLimited && botSpendableUsdt >= 25 && !this.pendingOpportunity && uniqueActiveCount < maxUniqueCoins) {
+      if (!newsBlocksBuys && isScheduleLimited && botSpendableUsdt >= 25 && !this.pendingOpportunity && uniqueActiveCount < maxUniqueCoins) {
         const limitMsg = pauseWin.paused
           ? pauseWin.reason
           : (calRegimeNowLoop.regimeKey === "MARTES_JUEVES_EXPANSION"
@@ -8077,18 +8150,19 @@ export class TrailingMasterBot {
         await this.scanPauseOpportunitiesForTelegram(botSpendableUsdt, activeSymbols, limitMsg);
       }
 
-      if (botSpendableUsdt >= this.minUsdtToTrade && !this.pendingOpportunity) {
-        const secondaryPoolUsdt = Math.max(0, Math.round(sessionPlan.spendableUsdt * 100) / 100);
+      if (!newsBlocksBuys && botSpendableUsdt >= this.minUsdtToTrade && !this.pendingOpportunity) {
+        const effectiveBotSpendable = Math.floor(botSpendableUsdt * newsLotMult * 100) / 100;
+        const secondaryPoolUsdt = Math.max(0, Math.round(sessionPlan.spendableUsdt * newsLotMult * 100) / 100);
 
         // Prioridad 0: Memoria de Recuperación Post-Stop-Loss (recompra más abajo con giro comprador confirmado)
         let bought = false;
-        if (uniqueActiveCount < maxUniqueCoins) {
-          bought = await this.checkLossRecoveryOpportunities(botSpendableUsdt, activeSymbols);
+        if (uniqueActiveCount < maxUniqueCoins && effectiveBotSpendable >= this.minUsdtToTrade) {
+          bought = await this.checkLossRecoveryOpportunities(effectiveBotSpendable, activeSymbols);
         }
 
         // Prioridad 1: Cacería Quirúrgica de Rebote (en Hora Pausa solo dispara si se activa isAtypicalMarketException)
         if (!bought && this.controls.strategies.trailing_rebound && uniqueActiveCount < maxUniqueCoins && this.buyWatches.size > 0 && secondaryPoolUsdt >= this.minUsdtToTrade) {
-          bought = await this.checkBuyWatches(botSpendableUsdt);
+          bought = await this.checkBuyWatches(effectiveBotSpendable);
         }
 
         // Prioridad 2: Smart DCA (Refuerzo de Lote 2/3 en caídas profundas confirmadas; bloqueado en Veda de Viernes salvo caída extrema >= -6.5%)

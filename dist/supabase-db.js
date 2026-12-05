@@ -118,6 +118,7 @@ export class SupabaseDbService {
                 symbolMinGains: controls.strategySettings?.symbolMinGains || {},
                 symbolContainmentSL: controls.strategySettings?.symbolContainmentSL || {},
                 lossRecoveryMemory: controls.strategySettings?.lossRecoveryMemory || {},
+                macroNewsState: controls.strategySettings?.macroNewsState || null,
                 rejectedSuggestions: controls.rejectedSuggestions || controls.strategySettings?.rejectedSuggestions || {},
                 marketRanges: controls.marketRanges || controls.strategySettings?.marketRanges || {},
                 coreWatchlist,
