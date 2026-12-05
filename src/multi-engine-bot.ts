@@ -2755,22 +2755,24 @@ export class TrailingMasterBot {
       const sniperAmount = Math.min(30, Math.max(12, Math.floor(freeUsdt * 0.30 * 100) / 100));
 
       this.lastPanicSniperAlertTime = now;
-      const opp: PendingOpportunity = {
-        id: `panic_sniper_${best.sym}_${now}`,
-        symbol: best.sym,
-        strategy: "panic_bounce_sniper",
-        strategyName: "🎯 Francotirador Rebote en Pánico (Parámetros Cortos)",
-        reason: `🚨 Mercado en PÁNICO_MACRO — giro técnico detectado: RSI 15m ${best.rsi15.toFixed(1)} | Vela 15m verde (+${best.bounceFromLowPct.toFixed(2)}% desde piso) | CVD Compras ${best.cvd10.toFixed(0)}%. Parámetros cortos: Meta +2.5% (Trailing 0.5% hacia +5%) | Stop-Loss estricto -2.5% (cierre 15m).`,
-        amount: sniperAmount,
-        curPrice: best.curPrice,
-        potentialTarget: `+2.5% → +5.0% ($${fmtPrice(best.curPrice * 1.025)} – $${fmtPrice(best.curPrice * 1.05)})`,
-        createdAt: now,
-        expiresAt: now + 10 * 60 * 1000,
-        manualOnly: true
-      };
-      this.pendingOpportunity = opp;
-      this.savePendingOpportunity();
-      await this.notifyOpportunity(opp);
+      console.log(`🎯 [FRANCOTIRADOR PÁNICO AUTO] Ejecutando entrada quirúrgica en ${best.sym} ($${sniperAmount.toFixed(2)} USDT | RSI ${best.rsi15.toFixed(1)} | CVD ${best.cvd10.toFixed(0)}%)...`);
+      const bought = await this.executeSmartBuy(
+        best.sym,
+        sniperAmount,
+        "🎯 Francotirador Rebote en Pánico AUTO (Meta +2.5%→+5% | SL -2.5%)",
+        "panic_bounce_sniper",
+        { customMinGainPct: 2.5, containmentStopLossPct: 2.5, customCallbackPct: 0.5 }
+      );
+      if (bought) {
+        await this.notifier.send(
+          `🎯 <b>[FRANCOTIRADOR EN PÁNICO: COMPRA AUTOMÁTICA]</b>\n\n` +
+          `• <b>Moneda:</b> <b>${best.sym}</b> a $${fmtPrice(best.curPrice)}\n` +
+          `• 💵 <b>Lote protegido (30%):</b> $${sniperAmount.toFixed(2)} USDT\n` +
+          `• 📊 <b>Señal de giro:</b> RSI 15m ${best.rsi15.toFixed(1)} | Vela verde (+${best.bounceFromLowPct.toFixed(2)}% desde piso) | CVD Compras ${best.cvd10.toFixed(0)}%\n` +
+          `• 🎯 <b>Meta corta:</b> +2.5% (Trailing 0.5% hacia +5%+)\n` +
+          `• 🛡️ <b>Stop-Loss estricto:</b> -2.5% (cierre vela 15m)`
+        );
+      }
     } catch (e: any) {
       console.error("Error en scanPanicBounceSniper:", e.message);
     }
