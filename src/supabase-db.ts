@@ -125,6 +125,8 @@ export class SupabaseDbService {
         aiEnabled: controls.aiEnabled === true,
         symbolTimeframes: controls.symbolTimeframes || controls.strategySettings?.symbolTimeframes || {},
         symbolMinGains: controls.strategySettings?.symbolMinGains || {},
+        symbolContainmentSL: controls.strategySettings?.symbolContainmentSL || {},
+        lossRecoveryMemory: controls.strategySettings?.lossRecoveryMemory || {},
         rejectedSuggestions: controls.rejectedSuggestions || controls.strategySettings?.rejectedSuggestions || {},
         marketRanges: controls.marketRanges || controls.strategySettings?.marketRanges || {},
         coreWatchlist,

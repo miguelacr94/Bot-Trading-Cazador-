@@ -71,6 +71,7 @@ interface ActivePosition {
   customCallbackPct?: number;
   customTimeframe?: "15m" | "1h" | "4h" | "1d";
   customMinGainPct?: number;
+  containmentStopLossPct?: number;
   lockedFloorGainPct?: number;
   lotId?: string;
   partialProfitTaken?: boolean;
@@ -2453,6 +2454,77 @@ export class TrailingMasterBot {
     console.log(alertMsg.replace(/<[^>]*>/g, ""));
   }
 
+  /**
+   * 🧠 MOTOR DE RECUPERACIÓN POST-STOP-LOSS (LOSS-RECOVERY REBUY):
+   * Si una moneda salió por Contención Stop-Loss (ej. -4%), el bot la vigila hasta que caiga al menos -2% más abajo (-6%+)
+   * y confirme giro comprador real (vela 5m verde + CVD >= 55% + BTC CVD >= 50%) para recomprarla más barata
+   * con meta automática de recuperación (+lossPct + 0.80%) y Trailing libre si sigue subiendo.
+   */
+  private async checkLossRecoveryOpportunities(botSpendableUsdt: number, activeSymbols: Set<string>): Promise<boolean> {
+    const memory = this.controls.strategySettings?.lossRecoveryMemory;
+    if (!memory || typeof memory !== "object") return false;
+    const entries = Object.values(memory) as Array<{
+      symbol: string;
+      lossUsdt: number;
+      lossPct: number;
+      exitPrice: number;
+      capitalUsdt: number;
+      targetRebuyMaxPrice: number;
+      exitTime: number;
+      attempts: number;
+    }>;
+    if (entries.length === 0 || botSpendableUsdt < this.minUsdtToTrade) return false;
+
+    try {
+      const btcK5 = await this.client.klines("BTCUSDT", "5m", { limit: 3 });
+      const bLast = btcK5.data[btcK5.data.length - 1];
+      const bPrev = btcK5.data[btcK5.data.length - 2];
+      const bTot = parseFloat(bLast[7] || "0") + parseFloat(bPrev[7] || "0");
+      const bBuy = parseFloat(bLast[10] || "0") + parseFloat(bPrev[10] || "0");
+      const btcCvd = bTot > 0 ? (bBuy / bTot) * 100 : 50;
+      if (btcCvd < 50) return false;
+
+      for (const mem of entries) {
+        if (!mem || !mem.symbol || activeSymbols.has(mem.symbol)) continue;
+        // Anti-bucle: máximo 1 re-entrada automática por ciclo de pérdida
+        if ((mem.attempts || 1) > 1) continue;
+        // Esperar al menos 15 min tras el Stop-Loss para evitar re-entrar en la misma vela roja
+        if (Date.now() - (mem.exitTime || 0) < 15 * 60 * 1000) continue;
+
+        const k5 = await this.client.klines(mem.symbol, "5m", { limit: 3 });
+        const last = k5.data[k5.data.length - 1];
+        const prev = k5.data[k5.data.length - 2];
+        const o = parseFloat(last[1]);
+        const curPrice = parseFloat(last[4]);
+        const tq = parseFloat(last[7] || "0") + parseFloat(prev[7] || "0");
+        const bq = parseFloat(last[10] || "0") + parseFloat(prev[10] || "0");
+        const cvd = tq > 0 ? (bq / tq) * 100 : 50;
+
+        if (curPrice <= mem.targetRebuyMaxPrice && curPrice >= o && cvd >= 55) {
+          const amountToUse = Math.min(mem.capitalUsdt || botSpendableUsdt, botSpendableUsdt);
+          if (amountToUse < this.minUsdtToTrade) continue;
+          const recoveryMinGain = Number(Math.max(1.5, mem.lossPct + 0.80).toFixed(2));
+          console.log(`🧠🚀 [RE-ENTRADA DE RECUPERACIÓN: ${mem.symbol}] Precio $${fmtPrice(curPrice)} <= objetivo $${fmtPrice(mem.targetRebuyMaxPrice)} con CVD ${cvd.toFixed(0)}%. Recomprando $${amountToUse.toFixed(2)} USDT con meta +${recoveryMinGain}% para recuperar -$${mem.lossUsdt.toFixed(2)} y sumar ganancia.`);
+          const ok = await this.executeSmartBuy(
+            mem.symbol,
+            amountToUse,
+            `Recuperación Post-SL (Meta +${recoveryMinGain}%)`,
+            "trailing_rebound",
+            { customMinGainPct: recoveryMinGain }
+          );
+          if (ok) {
+            delete this.controls.strategySettings!.lossRecoveryMemory[mem.symbol];
+            this.saveStrategyControls();
+            return true;
+          }
+        }
+      }
+    } catch (e: any) {
+      console.error("Error en checkLossRecoveryOpportunities:", e.message);
+    }
+    return false;
+  }
+
   private lastPauseSuggestionTime = 0;
 
   /**
@@ -3309,6 +3381,62 @@ export class TrailingMasterBot {
         // NUNCA vender en rojo; esperar el rebote al alza (+0.80% mínimo) o promediar con Smart DCA.
         // (Stop-Loss eliminado al 100% de la lógica Spot para evitar whipsaws)
 
+        // 0. MODO CONTENCIÓN CON MEMORIA DE RECUPERACIÓN (SOLO PARA POSICIONES NUEVAS QUE TENGAN containmentStopLossPct ACTIVADO):
+        // Las posiciones antiguas sin containmentStopLossPct mantienen el Blindaje Spot 100% intacto (cero ventas en pérdida).
+        const cloudContainmentSL = this.controls.strategySettings?.symbolContainmentSL?.[actualSymbol];
+        const activeContainmentSL = pos.containmentStopLossPct || (typeof cloudContainmentSL === "number" && cloudContainmentSL > 0 ? cloudContainmentSL : 0);
+        if (activeContainmentSL > 0 && gainPct <= -activeContainmentSL) {
+          try {
+            // Filtro Anti-Mechas: confirmar que el cierre de la última vela 15m también rompió el umbral de contención
+            const k15Sl = await this.client.klines(actualSymbol, "15m", { limit: 2 });
+            const lastClosed15 = k15Sl.data[k15Sl.data.length - 2] || k15Sl.data[k15Sl.data.length - 1];
+            const close15m = parseFloat(lastClosed15[4]);
+            const slTriggerPrice = pos.buyPrice * (1 - activeContainmentSL / 100);
+            if (close15m <= slTriggerPrice) {
+              console.log(`🛡️ [CONTENCIÓN STOP-LOSS CONFIRMADO: ${symbol}] Cierre 15m $${fmtPrice(close15m)} <= $${fmtPrice(slTriggerPrice)} (${gainPct.toFixed(2)}%). Protegiendo capital y guardando Memoria de Recuperación...`);
+              const soldSl = await this.executeTrailingSell(pos, curPrice, false, false, "CONTENCION_STOP_LOSS", true, true);
+              if (soldSl) {
+                const recoveredUsdt = Number((curPrice * pos.qty * 0.999).toFixed(2));
+                const lossUsdt = Number(Math.max(0, pos.investedUsdt - recoveredUsdt).toFixed(2));
+                const lossPct = Number(Math.abs(gainPct).toFixed(2));
+                const targetRebuyMaxPrice = Number((curPrice * 0.98).toFixed(8)); // Al menos -2% más abajo del SL (ej. -4% -> -6%+)
+
+                if (!this.controls.strategySettings) this.controls.strategySettings = {};
+                if (!this.controls.strategySettings.lossRecoveryMemory) this.controls.strategySettings.lossRecoveryMemory = {};
+                const prevMem = this.controls.strategySettings.lossRecoveryMemory[actualSymbol];
+                const attempts = (prevMem?.attempts || 0) + 1;
+                this.controls.strategySettings.lossRecoveryMemory[actualSymbol] = {
+                  symbol: actualSymbol,
+                  lossUsdt,
+                  lossPct,
+                  exitPrice: curPrice,
+                  capitalUsdt: recoveredUsdt,
+                  targetRebuyMaxPrice,
+                  exitTime: Date.now(),
+                  attempts
+                };
+                if (this.controls.strategySettings.symbolContainmentSL) {
+                  delete this.controls.strategySettings.symbolContainmentSL[actualSymbol];
+                }
+                this.saveStrategyControls();
+
+                this.activeTrailingPositions.delete(symbol);
+                this.saveTrailingPositions();
+
+                await this.notifier.send(
+                  `🛡️ <b>[CONTENCIÓN STOP-LOSS + MEMORIA ACTIVADA: ${actualSymbol}]</b>\n\n` +
+                  `• <b>Salida de contención:</b> ${fmtPrice(curPrice)} (<b>${gainPct.toFixed(2)}%</b> | Pérdida controlada: -$${lossUsdt.toFixed(2)} USDT)\n` +
+                  `• 💵 <b>Capital protegido:</b> $${recoveredUsdt.toFixed(2)} USDT\n` +
+                  `• 🧠 <b>Memoria de Recuperación:</b> El bot NO la da por perdida. Buscará re-entrar debajo de <b>${fmtPrice(targetRebuyMaxPrice)}</b> (≥ -2% más barata) con giro comprador confirmado para recuperar el <b>+${(lossPct + 0.80).toFixed(2)}%</b> y sacar ganancia extra.`
+                );
+                continue;
+              }
+            }
+          } catch (slErr: any) {
+            console.error(`Error verificando Stop-Loss de contención en ${symbol}:`, slErr.message);
+          }
+        }
+
         // 1. Activar Trailing temprano y aplicar CANDADO ESCALONADO CERO DEVOLUCIÓN (Zero-Giveback Ratchet)
         const macro = await this.getLiveMacroRegime();
         const calRegimeNow = this.get5YearCalendarRegime();
@@ -4089,7 +4217,11 @@ export class TrailingMasterBot {
       const dynamicGapAct = isMaxGap ? Math.max(1.60, Math.min(2.40, gapPct * 0.35)) : 1.25;
       const activationPct = meta?.customMinGainPct || (strategy === "micro_grid" ? 0.58 : (isMaxGap ? Number(dynamicGapAct.toFixed(2)) : (isHighVol ? 1.25 : 0.80)));
 
-      // Registrar posición para Trailing Take Profit
+      const isMemeCoin = this.memeWatchlist.includes(symbol) || symbol.includes("PEPE") || symbol.includes("DOGE") || symbol.includes("BONK");
+      const isMajorCoin = symbol === "BTCUSDT" || symbol === "ETHUSDT" || symbol === "BNBUSDT";
+      const defaultContainmentSL = isMemeCoin ? 6.0 : (isMajorCoin ? 4.0 : 4.5);
+
+      // Registrar posición para Trailing Take Profit (las nuevas operaciones nacen con Contención Stop-Loss activa)
       this.activeTrailingPositions.set(symbol, {
         symbol,
         buyPrice,
@@ -4102,9 +4234,18 @@ export class TrailingMasterBot {
         coinRange24hPct: meta?.coinRange24hPct,
         upsideGapPct: meta?.upsideGapPct,
         convictionTier: meta?.convictionTier,
-        customMinGainPct: meta?.customMinGainPct || (strategy === "cazador_weekend" ? 1.50 : undefined)
+        customMinGainPct: meta?.customMinGainPct || (strategy === "cazador_weekend" ? 1.50 : undefined),
+        containmentStopLossPct: defaultContainmentSL
       });
       this.saveTrailingPositions();
+      if (!this.controls.strategySettings) this.controls.strategySettings = {};
+      if (!this.controls.strategySettings.symbolContainmentSL) this.controls.strategySettings.symbolContainmentSL = {};
+      this.controls.strategySettings.symbolContainmentSL[symbol] = defaultContainmentSL;
+      if (meta?.customMinGainPct && meta.customMinGainPct > 0) {
+        if (!this.controls.strategySettings.symbolMinGains) this.controls.strategySettings.symbolMinGains = {};
+        this.controls.strategySettings.symbolMinGains[symbol] = meta.customMinGainPct;
+      }
+      this.saveStrategyControls();
 
       const targetPriceStr = fmtPrice(buyPrice * (1 + activationPct / 100));
       const volBadge = isMaxGap
@@ -7939,9 +8080,14 @@ export class TrailingMasterBot {
       if (botSpendableUsdt >= this.minUsdtToTrade && !this.pendingOpportunity) {
         const secondaryPoolUsdt = Math.max(0, Math.round(sessionPlan.spendableUsdt * 100) / 100);
 
-        // Prioridad 1: Cacería Quirúrgica de Rebote (en Hora Pausa solo dispara si se activa isAtypicalMarketException)
+        // Prioridad 0: Memoria de Recuperación Post-Stop-Loss (recompra más abajo con giro comprador confirmado)
         let bought = false;
-        if (this.controls.strategies.trailing_rebound && uniqueActiveCount < maxUniqueCoins && this.buyWatches.size > 0 && secondaryPoolUsdt >= this.minUsdtToTrade) {
+        if (uniqueActiveCount < maxUniqueCoins) {
+          bought = await this.checkLossRecoveryOpportunities(botSpendableUsdt, activeSymbols);
+        }
+
+        // Prioridad 1: Cacería Quirúrgica de Rebote (en Hora Pausa solo dispara si se activa isAtypicalMarketException)
+        if (!bought && this.controls.strategies.trailing_rebound && uniqueActiveCount < maxUniqueCoins && this.buyWatches.size > 0 && secondaryPoolUsdt >= this.minUsdtToTrade) {
           bought = await this.checkBuyWatches(botSpendableUsdt);
         }
 
