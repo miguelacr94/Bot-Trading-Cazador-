@@ -99,6 +99,7 @@ export class DashboardServer {
     cachedDbTrades = [];
     cachedRecoveryTracker = null;
     cachedCrisisRecovery = null;
+    cachedMacroNewsState = null;
     cachedPositions = [];
     constructor(port = PORT) {
         this.port = port;
@@ -1216,16 +1217,23 @@ export class DashboardServer {
                     };
                 })()
                 : null,
-            recentCycles: allMergedCycles.slice(-70).reverse(),
+            recentCycles: (() => {
+                const resetAt = Number(this.cachedCrisisRecovery?.historyResetAt || 0);
+                const filtered = resetAt > 0
+                    ? allMergedCycles.filter((c) => Number(c.time || c.timestamp || 0) >= resetAt)
+                    : allMergedCycles;
+                return filtered.slice(-70).reverse();
+            })(),
+            macroNewsState: this.cachedMacroNewsState || null,
             futuresTelemetry,
             recoveryTracker: (() => {
                 const baseTracker = this.cachedRecoveryTracker || this.getRecoveryTracker() || { targetUsdt: 100.00, recoveredUsdt: 0, tradesCount: 0 };
                 const crisis = this.cachedCrisisRecovery;
-                if (crisis && crisis.enabled && crisis.startedAt) {
-                    const sinceTs = Number(crisis.startedAt) || 0;
+                if (crisis && crisis.enabled && (crisis.historyResetAt || crisis.startedAt)) {
+                    const sinceTs = Number(crisis.historyResetAt || crisis.startedAt) || 0;
                     let crisisWinsUsdt = 0;
                     let crisisWinsCount = 0;
-                    let crisisRealizedLossesUsdt = 0;
+                    let newLossesSinceResetUsdt = 0;
                     for (const c of allMergedCycles) {
                         const tMs = Number(c.time || c.timestamp || 0);
                         if (tMs >= sinceTs) {
@@ -1235,14 +1243,12 @@ export class DashboardServer {
                                 crisisWinsCount += 1;
                             }
                             else if (p < 0) {
-                                crisisRealizedLossesUsdt += Math.abs(p);
+                                newLossesSinceResetUsdt += Math.abs(p);
                             }
                         }
                     }
-                    const initialLoss = Number(crisis.initialLossUsdt || 56.99);
-                    const crisisTarget = crisisRealizedLossesUsdt > 0.01
-                        ? parseFloat(crisisRealizedLossesUsdt.toFixed(4))
-                        : parseFloat(initialLoss.toFixed(4));
+                    const baseDebt = Number(crisis.targetDebtUsdt ?? crisis.initialLossUsdt ?? 37.95);
+                    const crisisTarget = parseFloat((baseDebt + newLossesSinceResetUsdt).toFixed(4));
                     const grossRecovered = parseFloat(crisisWinsUsdt.toFixed(4));
                     const debtRemaining = Math.max(0, parseFloat((crisisTarget - grossRecovered).toFixed(4)));
                     const amortizedPct = crisisTarget > 0 ? Math.min(100, Math.round((grossRecovered / crisisTarget) * 100)) : 100;
@@ -1251,8 +1257,8 @@ export class DashboardServer {
                         crisisMode: true,
                         startedAt: sinceTs,
                         startedLabel: crisis.startedLabel || "5 dic 2026",
-                        initialLossUsdt: initialLoss,
-                        realizedLossesSinceStartUsdt: parseFloat(crisisRealizedLossesUsdt.toFixed(4)),
+                        initialLossUsdt: baseDebt,
+                        realizedLossesSinceStartUsdt: parseFloat(newLossesSinceResetUsdt.toFixed(4)),
                         targetUsdt: crisisTarget,
                         historicalLossesUsdt: crisisTarget,
                         grossRecoveredUsdt: grossRecovered,
@@ -1441,6 +1447,9 @@ export class DashboardServer {
             }
             if (controls && controls.strategySettings && controls.strategySettings.crisisRecovery) {
                 this.cachedCrisisRecovery = controls.strategySettings.crisisRecovery;
+            }
+            if (controls && controls.strategySettings && controls.strategySettings.macroNewsState) {
+                this.cachedMacroNewsState = controls.strategySettings.macroNewsState;
             }
             const closed = await supabaseDb.loadClosedTrades(100);
             if (closed && closed.length > 0) {

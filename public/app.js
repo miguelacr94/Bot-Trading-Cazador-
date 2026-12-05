@@ -167,6 +167,58 @@
           : "🛡️ Recuperación";
         pill.innerHTML = `${label}: <b>+${rec.toFixed(2)} / ${target.toFixed(2)} USDT</b> (${pct.toFixed(0)}%)`;
       }
+      // Actualizar tarjeta KPI "Ganado desde Hoy"
+      const earnedEl = $("kpi-crisis-earned-num");
+      const tradesEl = $("kpi-crisis-trades");
+      const remKpiEl = $("kpi-crisis-remaining");
+      if (earnedEl) {
+        const rec = d.recoveryTracker.recoveredUsdt || 0;
+        earnedEl.textContent = `+$${rec.toFixed(2)}`;
+      }
+      if (tradesEl) {
+        const cnt = d.recoveryTracker.tradesCount || 0;
+        tradesEl.textContent = `${cnt} ${cnt === 1 ? "rebote" : "rebotes"}`;
+      }
+      if (remKpiEl) {
+        const rem = d.recoveryTracker.remainingUsdt ?? Math.max(0, (d.recoveryTracker.targetUsdt || 0) - (d.recoveryTracker.recoveredUsdt || 0));
+        remKpiEl.textContent = rem <= 0 ? "✅ ¡Deuda 100% cubierta!" : `Faltan $${rem.toFixed(2)} USDT por cubrir`;
+      }
+    }
+
+    // Actualizar tarjeta KPI "Nivel de Pánico / Cautela (IA)"
+    const macro = d.macroNewsState;
+    const macroLvlEl = $("kpi-macro-level");
+    const macroScoreEl = $("kpi-macro-score");
+    const macroSumEl = $("kpi-macro-summary");
+    if (macroLvlEl && macro) {
+      const lvl = macro.riskLevel || "NORMAL";
+      const score = macro.score ?? 0;
+      if (lvl === "PANICO_MACRO") {
+        macroLvlEl.innerHTML = `<span style="color:#f87171;">🚨 PÁNICO MACRO</span>`;
+        if (macroScoreEl) {
+          macroScoreEl.textContent = `${score}/100 · BLOQUEADO`;
+          macroScoreEl.style.color = "#fca5a5";
+          macroScoreEl.style.background = "rgba(239,68,68,0.22)";
+        }
+      } else if (lvl === "CAUTELA") {
+        macroLvlEl.innerHTML = `<span style="color:#fbbf24;">⚠️ CAUTELA</span>`;
+        if (macroScoreEl) {
+          macroScoreEl.textContent = `${score}/100 · LOTES 50%`;
+          macroScoreEl.style.color = "#fde68a";
+          macroScoreEl.style.background = "rgba(245,158,11,0.22)";
+        }
+      } else {
+        macroLvlEl.innerHTML = `<span style="color:#34d399;">🟢 NORMAL</span>`;
+        if (macroScoreEl) {
+          macroScoreEl.textContent = `${score}/100 · ACTIVO`;
+          macroScoreEl.style.color = "#6ee7b7";
+          macroScoreEl.style.background = "rgba(16,185,129,0.2)";
+        }
+      }
+      if (macroSumEl) {
+        const actionTag = macro.blockBuys ? "🛑 Compras bloqueadas" : (macro.lotSizeMultiplier < 1 ? "🛡️ Lotes al 50%" : "✅ Operación normal");
+        macroSumEl.textContent = `${actionTag} · ${macro.summary || ""}`.slice(0, 110);
+      }
     }
     const pf = d.portfolio;
     if (pf.copRate || pf.copPerUsdt) {
@@ -3011,6 +3063,11 @@
     const barEl = $("recovery-progress-bar");
     const statsEl = $("recovery-stats-text");
     const remEl = $("recovery-remaining-text");
+    const badgeTargetEl = $("recovery-badge-target");
+
+    if (badgeTargetEl) {
+      badgeTargetEl.textContent = `DEUDA A CUBRIR: -$${historicalLoss.toFixed(2)} USDT`;
+    }
 
     if (barEl) {
       barEl.style.width = amortizedPct.toFixed(1) + "%";

@@ -2696,14 +2696,14 @@
             <span style="font-size: 1.3rem;">🎯</span>
             <div>
               <div style="font-weight: 700; font-size: 0.95rem; color: #f59e0b; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                PLAN DE RECUPERACIÓN (AMORTIZACIÓN REAL)
-                <span id="recovery-badge-target" style="background: rgba(239, 68, 68, 0.25); color: #fca5a5; font-size: 0.72rem; padding: 2px 7px; border-radius: 4px; font-weight: 600;">PÉRDIDAS PASADAS: -$15.99 USDT</span>
+                BARRA DE DEUDA Y RECUPERACIÓN
+                <span id="recovery-badge-target" style="background: rgba(239, 68, 68, 0.25); color: #fca5a5; font-size: 0.72rem; padding: 2px 7px; border-radius: 4px; font-weight: 600;">DEUDA A CUBRIR: -$37.95 USDT</span>
               </div>
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 12px;">
             <div id="recovery-stats-text" style="font-weight: 700; font-size: 0.98rem; color: #f59e0b;">
-              +8.70 / 15.99 USDT (54%)
+              +$0.00 / $37.95 USDT (0%)
             </div>
             <button type="button" class="btn-eye-toggle" data-eye-target="sec-body-recovery" title="Ver o comprimir barra de recuperación">
               <span class="eye-icon">👁️</span> <span class="eye-lbl">Comprimir</span>
@@ -2713,21 +2713,21 @@
         <div id="sec-body-recovery" class="sec-collapsible-body" style="margin-top: 8px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px;">
             <div style="font-size: 0.78rem; color: #94a3b8;">
-              Cero ventas en pérdida en Spot. Cada ganancia amortiza directamente las ventas en rojo pasadas hasta quedar en verde neto.
+              Cada ganancia que genere el bot desde hoy amortiza directamente esta deuda hasta llegar a 0 y pasar a ganancia pura.
             </div>
             <div id="recovery-remaining-text" style="font-size: 0.75rem; color: #cbd5e1;">
-              Faltan 7.29 USDT para saldar errores pasados
+              Faltan $37.95 USDT para cubrir la deuda
             </div>
           </div>
-          <div style="width: 100%; height: 9px; background: rgba(255,255,255,0.08); border-radius: 6px; overflow: hidden; position: relative;">
-            <div id="recovery-progress-bar" style="width: 54%; height: 100%; background: linear-gradient(90deg, #ef4444, #f59e0b); border-radius: 6px; transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);"></div>
+          <div style="width: 100%; height: 10px; background: rgba(255,255,255,0.08); border-radius: 6px; overflow: hidden; position: relative;">
+            <div id="recovery-progress-bar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #ef4444, #f59e0b); border-radius: 6px; transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);"></div>
           </div>
         </div>
       </div>
 
 
-      <!-- COMPARATIVA EN TIEMPO REAL: DEPÓSITOS TOTALES VS GANANCIAS DEL BOT (MISIÓN DE SUPERACIÓN) -->
-      <div id="crossover-comparison-card" style="margin-bottom: 25px; background: linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.95)); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 14px; padding: 16px 22px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);">
+      <!-- COMPARATIVA EN TIEMPO REAL (oculta para interfaz limpia) -->
+      <div id="crossover-comparison-card" style="display: none; margin-bottom: 25px; background: linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.95)); border: 1px solid rgba(59, 130, 246, 0.35); border-radius: 14px; padding: 16px 22px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);">
         
         <!-- Header con Título, Selector de Moneda, Administrador y Ojo -->
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px;">
@@ -2959,7 +2959,7 @@
     <div class="kpi-grid sec-collapsible-body" id="sec-body-kpis">
       <div class="kpi-card green">
         <div class="kpi-header">
-          <span class="kpi-title">Capital Total Estimado</span>
+          <span class="kpi-title">Capital Total</span>
           <span class="kpi-badge">Cartera</span>
         </div>
         <div class="kpi-value"><span id="kpi-total-usdt-num">—</span> <span class="kpi-unit">USDT</span></div>
@@ -2968,29 +2968,29 @@
 
       <div class="kpi-card blue">
         <div class="kpi-header">
-          <span class="kpi-title">Saldo USDT Disponible</span>
-          <span class="kpi-badge" id="kpi-cash-badge">Spot + Futuros</span>
+          <span class="kpi-title">USDT Libre</span>
+          <span class="kpi-badge" id="kpi-cash-badge">Spot</span>
         </div>
         <div class="kpi-value"><span id="kpi-free-usdt-num">—</span> <span class="kpi-unit">USDT</span></div>
         <div class="kpi-sub" id="kpi-cash-breakdown">Cargando saldos…</div>
       </div>
 
-      <div class="kpi-card purple">
+      <div class="kpi-card amber" id="kpi-macro-card">
         <div class="kpi-header">
-          <span class="kpi-title">Ganancia Neta Realizada</span>
-          <span class="kpi-badge" id="kpi-winrate" style="color:var(--accent-green);background:rgba(16,185,129,0.15)">— Win Rate</span>
+          <span class="kpi-title">Nivel de Pánico / Cautela (IA)</span>
+          <span class="kpi-badge" id="kpi-macro-score" style="color:#fca5a5;background:rgba(239,68,68,0.18)">—/100</span>
         </div>
-        <div class="kpi-value pos-profit"><span id="kpi-realized-pnl-num">—</span> <span style="font-size:14px">USDT</span></div>
-        <div class="kpi-sub" id="kpi-realized-cop">Calculando desde Binance…</div>
+        <div class="kpi-value" id="kpi-macro-level" style="font-size:1.35rem;">Analizando…</div>
+        <div class="kpi-sub" id="kpi-macro-summary">Consultando Centinela de Noticias…</div>
       </div>
 
-      <div class="kpi-card amber">
+      <div class="kpi-card purple">
         <div class="kpi-header">
-          <span class="kpi-title">Ciclos Cerrados</span>
-          <span class="kpi-badge">Auditoría Binance</span>
+          <span class="kpi-title">Ganado desde Hoy</span>
+          <span class="kpi-badge" id="kpi-crisis-trades" style="color:var(--accent-green);background:rgba(16,185,129,0.15)">0 rebotes</span>
         </div>
-        <div class="kpi-value"><span id="kpi-cycles-num">—</span> <span class="kpi-unit" id="kpi-cycles-total"></span></div>
-        <div class="kpi-sub" id="kpi-losses">&nbsp;</div>
+        <div class="kpi-value pos-profit"><span id="kpi-crisis-earned-num">+$0.00</span> <span style="font-size:14px">USDT</span></div>
+        <div class="kpi-sub" id="kpi-crisis-remaining">Calculando deuda…</div>
       </div>
     </div>
 
