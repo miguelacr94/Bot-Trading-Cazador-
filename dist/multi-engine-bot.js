@@ -2219,9 +2219,11 @@ export class TrailingMasterBot {
                 btcChange24h = parseFloat(t24.data.priceChangePercent || "0");
             }
             catch { }
+            const curMacroLevel = this.macroNewsState?.riskLevel || this.controls.strategySettings?.macroNewsState?.riskLevel || "NORMAL";
             const isEmergencyDrop = btcChange1h <= -2.5 && (now - this.lastNewsCheckTime >= EMERGENCY_COOLDOWN_MS);
+            const isPanicRecoveryCheck = curMacroLevel === "PANICO_MACRO" && btcChange24h > -9.5 && (now - this.lastNewsCheckTime >= EMERGENCY_COOLDOWN_MS);
             const isScheduledCheck = (now - this.lastNewsCheckTime >= FOUR_HOURS_MS);
-            if (!isScheduledCheck && !isEmergencyDrop)
+            if (!isScheduledCheck && !isEmergencyDrop && !isPanicRecoveryCheck)
                 return;
             this.lastNewsCheckTime = now;
             const prevLevel = this.macroNewsState?.riskLevel || this.controls.strategySettings?.macroNewsState?.riskLevel || "NORMAL";
@@ -2379,9 +2381,9 @@ export class TrailingMasterBot {
                     const bounceFromLowPct = recentLow > 0 ? ((curPrice - recentLow) / recentLow) * 100 : 0;
                     const rsi15 = this.calculateRSI(closes, 14);
                     const isGreenCandle = curPrice > curOpen;
-                    // Filtro quirúrgico de giro de gato muerto: sobreventa + vela 15m verde + rebote >= +0.4% + compras reales CVD >= 58%
-                    if (rsi15 <= 32 && isGreenCandle && bounceFromLowPct >= 0.40 && cvd10 >= 58) {
-                        const score = (35 - rsi15) * 1.5 + (cvd10 - 50) * 1.2 + bounceFromLowPct * 8;
+                    // Filtro quirúrgico de giro de gato muerto: sobreventa realista (RSI 15m <= 42) + vela 15m verde + rebote >= +0.4% + compras reales CVD >= 58%
+                    if (rsi15 <= 42 && isGreenCandle && bounceFromLowPct >= 0.40 && cvd10 >= 58) {
+                        const score = (45 - rsi15) * 1.5 + (cvd10 - 50) * 1.2 + bounceFromLowPct * 8;
                         candidates.push({ sym, curPrice, rsi15, cvd10, bounceFromLowPct, score });
                     }
                 }
