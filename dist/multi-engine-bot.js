@@ -2627,6 +2627,10 @@ export class TrailingMasterBot {
     async checkSmartDcaOpportunities(usdt) {
         if (!this.controls.strategies.smart_dca)
             return false;
+        if (this.macroNewsState?.blockBuys) {
+            console.log(`🚨 [CENTINELA NOTICIAS MACRO] Smart DCA bloqueado (${this.macroNewsState.riskLevel}, score ${this.macroNewsState.score}/100).`);
+            return false;
+        }
         if (this.pendingOpportunity)
             return false;
         if (usdt < this.minUsdtToTrade)
