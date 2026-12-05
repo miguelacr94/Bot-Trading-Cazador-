@@ -65,7 +65,7 @@ interface ActivePosition {
   buyTime: number;
   lastDcaTime?: number;
   dcaCount?: number;
-  strategy?: "trailing_rebound" | "smart_dca" | "micro_grid" | "cazador_weekend" | "centinela_alpha";
+  strategy?: "trailing_rebound" | "smart_dca" | "micro_grid" | "cazador_weekend" | "centinela_alpha" | "panic_bounce_sniper";
   id?: string;
   lotIndex?: number;
   customCallbackPct?: number;
@@ -172,7 +172,7 @@ export interface StrategyControls {
 export interface PendingOpportunity {
   id: string;
   symbol: string;
-  strategy: "trailing_rebound" | "smart_dca" | "micro_grid" | "cazador_weekend";
+  strategy: "trailing_rebound" | "smart_dca" | "micro_grid" | "cazador_weekend" | "panic_bounce_sniper";
   strategyName: string;
   reason: string;
   amount: number;
@@ -2418,6 +2418,14 @@ export class TrailingMasterBot {
       return await this.executeSmartBuy(opp.symbol, opp.amount, "Micro-Grid Rango Lateral");
     } else if (opp.strategy === "cazador_weekend") {
       return await this.executeSmartBuy(opp.symbol, opp.amount, "Cazador Weekend (Rebote Fin de Semana)", "cazador_weekend");
+    } else if (opp.strategy === "panic_bounce_sniper") {
+      return await this.executeSmartBuy(
+        opp.symbol,
+        opp.amount,
+        "Francotirador Rebote en Pánico (Meta corta +2.5%→+5% | SL -2.5%)",
+        "panic_bounce_sniper",
+        { customMinGainPct: 2.5, containmentStopLossPct: 2.5, customCallbackPct: 0.5 }
+      );
     }
     return false;
   }
@@ -2427,7 +2435,9 @@ export class TrailingMasterBot {
       ? Math.max(1, Math.round((opp.expiresAt - opp.createdAt) / 60000))
       : Math.round(this.controls.approvalTimeoutSec / 60);
     const modeNote = opp.manualOnly
-      ? "⏸️ Detectado en Hora Pausa: Requiere tu aprobación explícita (NO comprará sola si no respondes)."
+      ? (opp.strategy === "panic_bounce_sniper"
+        ? "🚨 Modo Francotirador en PÁNICO_MACRO: Requiere tu /aprobar explícito (NO comprará sola si no respondes)."
+        : "⏸️ Detectado en Hora Pausa: Requiere tu aprobación explícita (NO comprará sola si no respondes).")
       : (this.controls.autoPilot
         ? `Modo Autónomo ACTIVO: Si no respondes en ${mins} min, el bot ejecutará automáticamente la recomendación.`
         : "Modo Manual ACTIVO: Esperará tu aprobación explícita.");
@@ -2682,6 +2692,87 @@ export class TrailingMasterBot {
       await this.notifyOpportunity(opp);
     } catch (e: any) {
       console.error("Error en scanPauseOpportunitiesForTelegram:", e.message);
+    }
+  }
+
+  private lastPanicSniperAlertTime = 0;
+
+  /**
+   * 🎯 MODO FRANCOTIRADOR DE REBOTE EN PÁNICO (PANICO_MACRO):
+   * Cuando el mercado está en pánico, las compras automáticas siguen 100% bloqueadas,
+   * pero si una moneda en sobreventa extrema gira con compras reales (CVD >= 58% + vela 15m verde),
+   * envía una oportunidad manual (manualOnly: true) con parámetros CORTOS:
+   * - Lote pequeño: máx. 30% del USDT libre (tope $30 USDT)
+   * - Rebote mínimo corto: +2.5% (Trailing TP 0.5% para perseguir hasta +5%+)
+   * - Stop-Loss de Contención estricto: -2.5% en cierre de vela 15m
+   */
+  private async scanPanicBounceSniper(freeUsdt: number, activeSymbols: Set<string>): Promise<void> {
+    try {
+      const now = Date.now();
+      if (this.pendingOpportunity) return;
+      if (freeUsdt < 15) return;
+      if (now - this.lastPanicSniperAlertTime < 30 * 60 * 1000) return; // Cooldown 30 min
+
+      // Máximo 1 posición francotirador de pánico abierta simultáneamente
+      for (const p of this.activeTrailingPositions.values()) {
+        if (p.strategy === "panic_bounce_sniper") return;
+      }
+
+      const candidates: Array<{ sym: string; curPrice: number; rsi15: number; cvd10: number; bounceFromLowPct: number; score: number }> = [];
+      for (const sym of this.watchlist) {
+        if (activeSymbols.has(sym)) continue;
+        try {
+          const [k15, k5] = await Promise.all([
+            this.client.klines(sym, "15m", { limit: 25 }),
+            this.client.klines(sym, "5m", { limit: 3 })
+          ]);
+          const k5Last = k5.data[k5.data.length - 1];
+          const k5Prev = k5.data[k5.data.length - 2];
+          const totVol = parseFloat(k5Last?.[7] || "0") + parseFloat(k5Prev?.[7] || "0");
+          const buyVol = parseFloat(k5Last?.[10] || "0") + parseFloat(k5Prev?.[10] || "0");
+          const cvd10 = totVol > 0 ? (buyVol / totVol) * 100 : 50;
+          const closes = k15.data.map((k: any) => parseFloat(k[4]));
+          const opens = k15.data.map((k: any) => parseFloat(k[1]));
+          const lows = k15.data.map((k: any) => parseFloat(k[3]));
+          const curPrice = closes[closes.length - 1];
+          const curOpen = opens[opens.length - 1];
+          const recentLow = Math.min(...lows.slice(-6));
+          const bounceFromLowPct = recentLow > 0 ? ((curPrice - recentLow) / recentLow) * 100 : 0;
+          const rsi15 = this.calculateRSI(closes, 14);
+          const isGreenCandle = curPrice > curOpen;
+
+          // Filtro quirúrgico de giro de gato muerto: sobreventa + vela 15m verde + rebote >= +0.4% + compras reales CVD >= 58%
+          if (rsi15 <= 32 && isGreenCandle && bounceFromLowPct >= 0.40 && cvd10 >= 58) {
+            const score = (35 - rsi15) * 1.5 + (cvd10 - 50) * 1.2 + bounceFromLowPct * 8;
+            candidates.push({ sym, curPrice, rsi15, cvd10, bounceFromLowPct, score });
+          }
+        } catch {}
+      }
+
+      if (candidates.length === 0) return;
+      candidates.sort((a, b) => b.score - a.score);
+      const best = candidates[0];
+      const sniperAmount = Math.min(30, Math.max(12, Math.floor(freeUsdt * 0.30 * 100) / 100));
+
+      this.lastPanicSniperAlertTime = now;
+      const opp: PendingOpportunity = {
+        id: `panic_sniper_${best.sym}_${now}`,
+        symbol: best.sym,
+        strategy: "panic_bounce_sniper",
+        strategyName: "🎯 Francotirador Rebote en Pánico (Parámetros Cortos)",
+        reason: `🚨 Mercado en PÁNICO_MACRO — giro técnico detectado: RSI 15m ${best.rsi15.toFixed(1)} | Vela 15m verde (+${best.bounceFromLowPct.toFixed(2)}% desde piso) | CVD Compras ${best.cvd10.toFixed(0)}%. Parámetros cortos: Meta +2.5% (Trailing 0.5% hacia +5%) | Stop-Loss estricto -2.5% (cierre 15m).`,
+        amount: sniperAmount,
+        curPrice: best.curPrice,
+        potentialTarget: `+2.5% → +5.0% ($${fmtPrice(best.curPrice * 1.025)} – $${fmtPrice(best.curPrice * 1.05)})`,
+        createdAt: now,
+        expiresAt: now + 10 * 60 * 1000,
+        manualOnly: true
+      };
+      this.pendingOpportunity = opp;
+      this.savePendingOpportunity();
+      await this.notifyOpportunity(opp);
+    } catch (e: any) {
+      console.error("Error en scanPanicBounceSniper:", e.message);
     }
   }
 
@@ -4254,8 +4345,8 @@ export class TrailingMasterBot {
     symbol: string,
     usdtAmount: number,
     source: string,
-    strategy: "trailing_rebound" | "smart_dca" | "micro_grid" | "cazador_weekend" = "trailing_rebound",
-    meta?: { coinRange24hPct?: number; upsideGapPct?: number; convictionTier?: "ESTANDAR" | "IMPULSO" | "ALTA_VOLATILIDAD" | "MAXIMA_BRECHA"; customMinGainPct?: number }
+    strategy: "trailing_rebound" | "smart_dca" | "micro_grid" | "cazador_weekend" | "panic_bounce_sniper" = "trailing_rebound",
+    meta?: { coinRange24hPct?: number; upsideGapPct?: number; convictionTier?: "ESTANDAR" | "IMPULSO" | "ALTA_VOLATILIDAD" | "MAXIMA_BRECHA"; customMinGainPct?: number; containmentStopLossPct?: number; customCallbackPct?: number }
   ): Promise<boolean> {
     try {
       const investStr = (usdtAmount - 0.15).toFixed(2);
@@ -4289,7 +4380,7 @@ export class TrailingMasterBot {
 
       const isMemeCoin = this.memeWatchlist.includes(symbol) || symbol.includes("PEPE") || symbol.includes("DOGE") || symbol.includes("BONK");
       const isMajorCoin = symbol === "BTCUSDT" || symbol === "ETHUSDT" || symbol === "BNBUSDT";
-      const defaultContainmentSL = isMemeCoin ? 6.0 : (isMajorCoin ? 4.0 : 4.5);
+      const defaultContainmentSL = meta?.containmentStopLossPct || (isMemeCoin ? 6.0 : (isMajorCoin ? 4.0 : 4.5));
 
       // Registrar posición para Trailing Take Profit (las nuevas operaciones nacen con Contención Stop-Loss activa)
       this.activeTrailingPositions.set(symbol, {
@@ -4305,13 +4396,14 @@ export class TrailingMasterBot {
         upsideGapPct: meta?.upsideGapPct,
         convictionTier: meta?.convictionTier,
         customMinGainPct: meta?.customMinGainPct || (strategy === "cazador_weekend" ? 1.50 : undefined),
+        customCallbackPct: meta?.customCallbackPct,
         containmentStopLossPct: defaultContainmentSL
       });
       this.saveTrailingPositions();
       if (!this.controls.strategySettings) this.controls.strategySettings = {};
       if (!this.controls.strategySettings.symbolContainmentSL) this.controls.strategySettings.symbolContainmentSL = {};
       this.controls.strategySettings.symbolContainmentSL[symbol] = defaultContainmentSL;
-      if (meta?.customMinGainPct && meta.customMinGainPct > 0) {
+      if (meta?.customMinGainPct && meta.customMinGainPct > 0 && strategy !== "panic_bounce_sniper") {
         if (!this.controls.strategySettings.symbolMinGains) this.controls.strategySettings.symbolMinGains = {};
         this.controls.strategySettings.symbolMinGains[symbol] = meta.customMinGainPct;
       }
@@ -8142,7 +8234,10 @@ export class TrailingMasterBot {
         calRegimeNowLoop.regimeKey === "MARTES_JUEVES_EXPANSION" ||
         (sessionPlan.reservedUsdt > 0 && sessionPlan.spendableUsdt < this.minUsdtToTrade);
       if (newsBlocksBuys) {
-        console.log(`🚨 [ESCUDO NOTICIAS IA: PANICO_MACRO] Compras automáticas bloqueadas (${newsRisk?.summary || "riesgo macro crítico"}).`);
+        console.log(`🚨 [ESCUDO NOTICIAS IA: PANICO_MACRO] Compras automáticas bloqueadas (${newsRisk?.summary || "riesgo macro crítico"}). Modo Francotirador manual activo.`);
+        if (botSpendableUsdt >= 15 && !this.pendingOpportunity && uniqueActiveCount < maxUniqueCoins) {
+          await this.scanPanicBounceSniper(botSpendableUsdt, activeSymbols);
+        }
       } else if (pauseWin.paused) {
         console.log(`${pauseWin.reason} (Vigilando Eventos Atípicos y Sugerencias Manuales por Telegram).`);
       }
