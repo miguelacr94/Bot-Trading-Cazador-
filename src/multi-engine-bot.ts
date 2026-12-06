@@ -2780,6 +2780,90 @@ export class TrailingMasterBot {
     }
   }
 
+  private lastUptrendPullbackTime = 0;
+
+  /**
+   * 🚀 MOTOR DE PULLBACK EN TENDENCIA ALCISTA (RECUPERACIONES EN V / RALLIES):
+   * Evita quedarse afuera cuando el mercado sale de un desplome y sube sin volver al piso de 24h.
+   * NO compra en picos verticales (RSI 85+); espera un micro-descanso sano (-0.8% a -4.0% desde el techo de 2h)
+   * con RSI 15m enfriado (<= 52), tendencia 1h alcista (Precio > EMA20 y 24h >= +2.5%), vela 15m verde y CVD >= 55%.
+   */
+  private async checkUptrendPullbackOpportunities(availableUsdt: number, activeSymbols: Set<string>): Promise<boolean> {
+    try {
+      const now = Date.now();
+      if (availableUsdt < this.minUsdtToTrade) return false;
+      if (now - this.lastUptrendPullbackTime < 30 * 60 * 1000) return false; // Cooldown 30 min
+
+      const candidates: Array<{ sym: string; curPrice: number; chg24h: number; pullbackPct: number; rsi15: number; cvd10: number; score: number }> = [];
+      for (const sym of this.coreWatchlist) {
+        if (activeSymbols.has(sym)) continue;
+        try {
+          const [t24, k1h, k15, k5] = await Promise.all([
+            this.client.ticker24hr(sym),
+            this.client.klines(sym, "1h", { limit: 25 }),
+            this.client.klines(sym, "15m", { limit: 25 }),
+            this.client.klines(sym, "5m", { limit: 3 })
+          ]);
+          const curPrice = parseFloat(t24.data.lastPrice || "0");
+          const chg24h = parseFloat(t24.data.priceChangePercent || "0");
+          if (curPrice <= 0 || chg24h < 2.5) continue;
+
+          const closes1h = k1h.data.map((k: any) => parseFloat(k[4]));
+          const ema20 = closes1h.slice(-20).reduce((a: number, b: number) => a + b, 0) / Math.min(20, closes1h.length);
+          if (curPrice <= ema20) continue; // Solo tendencia alcista confirmada
+
+          const closes15 = k15.data.map((k: any) => parseFloat(k[4]));
+          const opens15 = k15.data.map((k: any) => parseFloat(k[1]));
+          const highs15 = k15.data.map((k: any) => parseFloat(k[2]));
+          const recentHigh2h = Math.max(...highs15.slice(-8));
+          const pullbackPct = recentHigh2h > 0 ? ((curPrice - recentHigh2h) / recentHigh2h) * 100 : 0;
+          const rsi15 = this.calculateRSI(closes15, 14);
+          const isGreen15 = closes15[closes15.length - 1] > opens15[opens15.length - 1];
+
+          const k5Last = k5.data[k5.data.length - 1];
+          const k5Prev = k5.data[k5.data.length - 2];
+          const totVol = parseFloat(k5Last?.[7] || "0") + parseFloat(k5Prev?.[7] || "0");
+          const buyVol = parseFloat(k5Last?.[10] || "0") + parseFloat(k5Prev?.[10] || "0");
+          const cvd10 = totVol > 0 ? (buyVol / totVol) * 100 : 50;
+
+          // Pullback sano en rally: retroceso -0.8% a -4.0% desde pico 2h + RSI 15m enfriado (<= 52) + giro verde + compras reales CVD >= 55%
+          if (pullbackPct <= -0.8 && pullbackPct >= -4.0 && rsi15 <= 52 && isGreen15 && cvd10 >= 55) {
+            const score = chg24h * 1.2 + Math.abs(pullbackPct) * 6 + (55 - rsi15) * 0.8 + (cvd10 - 50) * 1.1;
+            candidates.push({ sym, curPrice, chg24h, pullbackPct, rsi15, cvd10, score });
+          }
+        } catch {}
+      }
+
+      if (candidates.length === 0) return false;
+      candidates.sort((a, b) => b.score - a.score);
+      const best = candidates[0];
+      const lotUsdt = Math.min(40, Math.max(this.minUsdtToTrade, Math.floor(availableUsdt * 0.85 * 100) / 100));
+
+      this.lastUptrendPullbackTime = now;
+      console.log(`🚀 [MOTOR PULLBACK ALCISTA] Entrando en ${best.sym} ($${lotUsdt.toFixed(2)} USDT | 24h +${best.chg24h.toFixed(1)}% | Pullback ${best.pullbackPct.toFixed(2)}% | RSI15 ${best.rsi15.toFixed(1)} | CVD ${best.cvd10.toFixed(0)}%)...`);
+      const ok = await this.executeSmartBuy(
+        best.sym,
+        lotUsdt,
+        `🚀 Pullback en Rally Alcista (+${best.chg24h.toFixed(1)}% 24h | Descanso ${best.pullbackPct.toFixed(1)}%)`,
+        "trailing_rebound"
+      );
+      if (ok) {
+        await this.notifier.send(
+          `🚀 <b>[MOTOR PULLBACK ALCISTA: COMPRA AUTOMÁTICA]</b>\n\n` +
+          `• <b>Moneda:</b> <b>${best.sym}</b> a $${fmtPrice(best.curPrice)}\n` +
+          `• 💵 <b>Inversión:</b> $${lotUsdt.toFixed(2)} USDT\n` +
+          `• 📈 <b>Tendencia 24h:</b> +${best.chg24h.toFixed(1)}% (Precio > EMA20 1h)\n` +
+          `• 🎯 <b>Entrada en descanso sano:</b> ${best.pullbackPct.toFixed(2)}% desde pico 2h | RSI 15m ${best.rsi15.toFixed(1)} | Vela verde | CVD ${best.cvd10.toFixed(0)}%\n` +
+          `• 🛡️ <b>Protección:</b> Stop-Loss de Contención + Trailing TP de rebotes grandes activo.`
+        );
+      }
+      return ok;
+    } catch (e: any) {
+      console.error("Error en checkUptrendPullbackOpportunities:", e.message);
+      return false;
+    }
+  }
+
   async executeSmartDca(pos: ActivePosition, usdtAmount: number): Promise<boolean> {
     try {
       const cleanSym = (pos.symbol || "").split("_")[0];
@@ -8267,6 +8351,11 @@ export class TrailingMasterBot {
         // Prioridad 1: Cacería Quirúrgica de Rebote (en Hora Pausa solo dispara si se activa isAtypicalMarketException)
         if (!bought && this.controls.strategies.trailing_rebound && uniqueActiveCount < maxUniqueCoins && this.buyWatches.size > 0 && secondaryPoolUsdt >= this.minUsdtToTrade) {
           bought = await this.checkBuyWatches(effectiveBotSpendable);
+        }
+
+        // Prioridad 1.5: Motor de Pullback en Tendencia Alcista (captura rallies en V en el primer descanso sano sin esperar piso 24h)
+        if (!bought && !pauseWin.paused && uniqueActiveCount < maxUniqueCoins && effectiveBotSpendable >= this.minUsdtToTrade) {
+          bought = await this.checkUptrendPullbackOpportunities(effectiveBotSpendable, activeSymbols);
         }
 
         // Prioridad 2: Smart DCA (Refuerzo de Lote 2/3 en caídas profundas confirmadas; bloqueado en Veda de Viernes o alerta macro)
