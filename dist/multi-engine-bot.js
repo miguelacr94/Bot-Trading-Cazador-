@@ -2425,7 +2425,7 @@ export class TrailingMasterBot {
             if (now - this.lastUptrendPullbackTime < 30 * 60 * 1000)
                 return false; // Cooldown 30 min
             const candidates = [];
-            for (const sym of this.coreWatchlist) {
+            for (const sym of this.watchlist) {
                 if (activeSymbols.has(sym))
                     continue;
                 try {
@@ -2455,9 +2455,9 @@ export class TrailingMasterBot {
                     const totVol = parseFloat(k5Last?.[7] || "0") + parseFloat(k5Prev?.[7] || "0");
                     const buyVol = parseFloat(k5Last?.[10] || "0") + parseFloat(k5Prev?.[10] || "0");
                     const cvd10 = totVol > 0 ? (buyVol / totVol) * 100 : 50;
-                    // Pullback sano en rally: retroceso -0.8% a -4.0% desde pico 2h + RSI 15m enfriado (<= 52) + giro verde + compras reales CVD >= 55%
-                    if (pullbackPct <= -0.8 && pullbackPct >= -4.0 && rsi15 <= 52 && isGreen15 && cvd10 >= 55) {
-                        const score = chg24h * 1.2 + Math.abs(pullbackPct) * 6 + (55 - rsi15) * 0.8 + (cvd10 - 50) * 1.1;
+                    // Pullback sano en rally alcista fuerte: retroceso -0.8% a -4.5% desde pico 2h + RSI 15m <= 60 + giro verde + CVD >= 52%
+                    if (pullbackPct <= -0.8 && pullbackPct >= -4.5 && rsi15 <= 60 && isGreen15 && cvd10 >= 52) {
+                        const score = chg24h * 1.2 + Math.abs(pullbackPct) * 6 + (62 - rsi15) * 0.8 + (cvd10 - 50) * 1.1;
                         candidates.push({ sym, curPrice, chg24h, pullbackPct, rsi15, cvd10, score });
                     }
                 }
