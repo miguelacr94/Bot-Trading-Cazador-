@@ -341,22 +341,30 @@
         </div>
       </div>
 
-      <!-- Control de Meta de Rebote Mínimo (Take Profit de Activación) -->
+      <!-- Control de Objetivo Mínimo de Venta (Manual vs Automático Sugerido) -->
       <div class="pos-mingain-box">
         <div class="pos-mingain-header">
-          <span class="pos-mingain-title">🎯 Rebote Mínimo (Objetivo Salida)</span>
+          <span class="pos-mingain-title">🎯 Objetivo Mínimo de Venta</span>
           <span class="pos-mingain-val" data-f="mgval">--%</span>
+        </div>
+        <div style="display:flex; gap:6px; margin:6px 0;">
+          <button type="button" class="btn-mg-mode-auto" data-f="btnmgauto" style="flex:1; padding:5px 8px; border-radius:6px; font-size:0.72rem; font-weight:700; cursor:pointer; border:1px solid rgba(59,130,246,0.35); background:rgba(59,130,246,0.12); color:#93c5fd;">🤖 Auto (Sugerido)</button>
+          <button type="button" class="btn-mg-mode-manual" data-f="btnmgmanual" style="flex:1; padding:5px 8px; border-radius:6px; font-size:0.72rem; font-weight:700; cursor:pointer; border:1px solid rgba(245,158,11,0.4); background:rgba(245,158,11,0.15); color:#fcd34d;">🔒 Objetivo Manual</button>
         </div>
         <div class="pos-mingain-sugg" data-f="mgsuggbox">
           <span data-f="mgsuggtext">💡 Viable ahora: --%</span>
           <button class="btn-apply-mg-sugg" data-f="btnapplymg">⚡ Usar Sugerido</button>
         </div>
         <div class="pos-mingain-pills" data-f="mgpills">
-          <button class="mg-pill-btn" data-v="0.80">+0.8%</button>
           <button class="mg-pill-btn" data-v="1.50">+1.5%</button>
-          <button class="mg-pill-btn" data-v="2.50">+2.5%</button>
-          <button class="mg-pill-btn" data-v="3.50">+3.5%</button>
+          <button class="mg-pill-btn" data-v="2.00">+2.0%</button>
+          <button class="mg-pill-btn" data-v="3.00">+3.0%</button>
           <button class="mg-pill-btn" data-v="5.00">+5.0%</button>
+          <button class="mg-pill-btn" data-v="8.00">+8.0%</button>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center; margin-top:6px;">
+          <input type="number" step="0.5" min="0.5" max="25" placeholder="Ej: 3.0" class="mg-custom-input" data-f="mginput" style="flex:1; background:rgba(15,23,42,0.85); border:1px solid rgba(255,255,255,0.18); border-radius:6px; color:#f8fafc; padding:5px 8px; font-size:0.78rem; font-weight:700;" />
+          <button type="button" class="btn-mg-custom-apply" style="background:linear-gradient(135deg,#f59e0b,#d97706); color:#0f172a; border:none; border-radius:6px; padding:5px 10px; font-size:0.75rem; font-weight:800; cursor:pointer;">✓ Fijar %</button>
         </div>
       </div>
 
@@ -524,15 +532,55 @@
         return;
       }
 
-      // Click en botones de Rebote Mínimo
+      // Click en botones de Objetivo Mínimo (Auto / Manual / Presets / Input libre)
+      const mgAutoBtn = e.target.closest(".btn-mg-mode-auto");
+      const mgManualBtn = e.target.closest(".btn-mg-mode-manual");
+      const mgCustomApplyBtn = e.target.closest(".btn-mg-custom-apply");
       const mgPillBtn = e.target.closest(".mg-pill-btn");
       const mgApplyBtn = e.target.closest(".btn-apply-mg-sugg");
-      if (mgPillBtn || mgApplyBtn) {
+      if (mgAutoBtn || mgManualBtn || mgCustomApplyBtn || mgPillBtn || mgApplyBtn) {
         e.preventDefault();
         e.stopPropagation();
 
-        const targetVal = mgPillBtn ? parseFloat(mgPillBtn.dataset.v) : currentP.suggestedMinGain;
+        if (mgAutoBtn) {
+          try {
+            const res = await fetch("/api/strategies/min-gain", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                id: currentP.id || currentP.lotId || currentP.symbol,
+                symbol: currentP.symbol,
+                mode: "auto",
+                minGainPct: null
+              })
+            });
+            const d = await res.json();
+            if (res.ok && d.success) {
+              const autoVal = currentP.suggestedMinGain || 1.5;
+              currentP.minGainPct = autoVal;
+              currentP.isCustomMinGain = false;
+              currentP.target08 = currentP.buyPrice * (1 + autoVal / 100);
+              updatePositionCard(card, currentP);
+              if (typeof showToast === "function") showToast(`🤖 ${currentP.symbol} en modo AUTO (rebote sugerido dinámico)`);
+            }
+          } catch (err) {
+            console.error("Error setting auto min-gain:", err);
+          }
+          return;
+        }
+
+        let targetVal = null;
+        if (mgPillBtn) {
+          targetVal = parseFloat(mgPillBtn.dataset.v);
+        } else if (mgApplyBtn) {
+          targetVal = currentP.suggestedMinGain;
+        } else if (mgCustomApplyBtn || mgManualBtn) {
+          const inp = card.querySelector(".mg-custom-input");
+          const typed = inp ? parseFloat(inp.value) : NaN;
+          targetVal = !isNaN(typed) && typed >= 0.5 ? typed : (currentP.minGainPct || 3.0);
+        }
         if (!targetVal || isNaN(targetVal)) return;
+        targetVal = Math.max(0.5, Math.min(25.0, targetVal));
 
         try {
           const res = await fetch("/api/strategies/min-gain", {
@@ -541,6 +589,7 @@
             body: JSON.stringify({
               id: currentP.id || currentP.lotId || currentP.symbol,
               symbol: currentP.symbol,
+              mode: "manual",
               minGainPct: targetVal
             })
           });
@@ -550,7 +599,7 @@
             currentP.isCustomMinGain = true;
             currentP.target08 = currentP.buyPrice * (1 + targetVal / 100);
             updatePositionCard(card, currentP);
-            if (typeof showToast === "function") showToast(`🎯 Meta de rebote de ${currentP.symbol} fijada en +${targetVal.toFixed(2)}%`);
+            if (typeof showToast === "function") showToast(`🔒 Objetivo mínimo de ${currentP.symbol} fijado en +${targetVal.toFixed(2)}% (no venderá antes)`);
           } else {
             console.error("Error respuesta min-gain:", d);
           }
@@ -776,12 +825,36 @@
 
     card.querySelectorAll(".mg-pill-btn").forEach((btn) => {
       const v = parseFloat(btn.dataset.v);
-      if (Math.abs(v - curMgVal) < 0.05) {
+      if (p.isCustomMinGain && Math.abs(v - curMgVal) < 0.05) {
         btn.classList.add("active");
       } else {
         btn.classList.remove("active");
       }
     });
+
+    const btnMgAuto = f("btnmgauto");
+    const btnMgManual = f("btnmgmanual");
+    if (btnMgAuto && btnMgManual) {
+      if (p.isCustomMinGain) {
+        btnMgManual.style.background = "rgba(245,158,11,0.32)";
+        btnMgManual.style.borderColor = "#f59e0b";
+        btnMgManual.style.color = "#fef3c7";
+        btnMgAuto.style.background = "rgba(255,255,255,0.04)";
+        btnMgAuto.style.borderColor = "rgba(255,255,255,0.12)";
+        btnMgAuto.style.color = "#94a3b8";
+      } else {
+        btnMgAuto.style.background = "rgba(59,130,246,0.32)";
+        btnMgAuto.style.borderColor = "#3b82f6";
+        btnMgAuto.style.color = "#dbeafe";
+        btnMgManual.style.background = "rgba(255,255,255,0.04)";
+        btnMgManual.style.borderColor = "rgba(255,255,255,0.12)";
+        btnMgManual.style.color = "#94a3b8";
+      }
+    }
+    const mgInput = f("mginput");
+    if (mgInput && document.activeElement !== mgInput && p.isCustomMinGain) {
+      mgInput.placeholder = `Activo: ${curMgVal.toFixed(1)}%`;
+    }
 
     // Callback Dinámico y Sugerencia Centinela
     const cbVal = p.callbackPct || 0.35;

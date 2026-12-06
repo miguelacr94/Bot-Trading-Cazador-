@@ -1391,7 +1391,7 @@ export class DashboardServer {
     symbol?: string;
     customCallbackPct?: number;
     customTimeframe?: string;
-    customMinGainPct?: number;
+    customMinGainPct?: number | null;
   }) {
     const cleanSym = (opts.symbol || "").split("_")[0];
     const matchesPos = (k: string, p: any) =>
@@ -1404,7 +1404,11 @@ export class DashboardServer {
       if (matchesPos(k, p)) {
         if (opts.customCallbackPct !== undefined) p.customCallbackPct = opts.customCallbackPct;
         if (opts.customTimeframe !== undefined) p.customTimeframe = opts.customTimeframe;
-        if (opts.customMinGainPct !== undefined) p.customMinGainPct = opts.customMinGainPct;
+        if (opts.customMinGainPct === null) {
+          delete p.customMinGainPct;
+        } else if (opts.customMinGainPct !== undefined) {
+          p.customMinGainPct = opts.customMinGainPct;
+        }
         updatedPositions.push({ ...p, lotId: p.lotId || k });
       }
     }
@@ -2383,16 +2387,17 @@ export class DashboardServer {
                 ? rawSym
                 : rawSym + "USDT"
               : null;
+            const isAutoMode = data.mode === "auto" || data.minGainPct === null;
             const mgPct =
-              data.minGainPct !== undefined && !isNaN(parseFloat(data.minGainPct))
-                ? Math.max(0.5, Math.min(10.0, parseFloat(data.minGainPct)))
+              !isAutoMode && data.minGainPct !== undefined && !isNaN(parseFloat(data.minGainPct))
+                ? Math.max(0.5, Math.min(25.0, parseFloat(data.minGainPct)))
                 : null;
 
-            if (!sym || mgPct === null) {
+            if (!sym || (!isAutoMode && mgPct === null)) {
               res.writeHead(400, { "Content-Type": "application/json" });
               res.end(
                 JSON.stringify({
-                  error: "Símbolo y minGainPct (0.50% a 10.00%) requeridos.",
+                  error: "Símbolo y minGainPct (0.50% a 25.00%) o mode='auto' requeridos.",
                 }),
               );
               return;
@@ -2401,13 +2406,17 @@ export class DashboardServer {
             const controls = await this.loadControls();
             if (!controls.strategySettings) controls.strategySettings = {};
             if (!controls.strategySettings.symbolMinGains) controls.strategySettings.symbolMinGains = {};
-            controls.strategySettings.symbolMinGains[sym] = mgPct;
+            if (isAutoMode) {
+              delete controls.strategySettings.symbolMinGains[sym];
+            } else {
+              controls.strategySettings.symbolMinGains[sym] = mgPct;
+            }
             await this.saveControls(controls);
 
             await this.updatePositionCustomParams({
               id: data.id,
               symbol: sym,
-              customMinGainPct: mgPct,
+              customMinGainPct: isAutoMode ? null : mgPct,
             });
 
             res.writeHead(200, {
@@ -2417,7 +2426,8 @@ export class DashboardServer {
               JSON.stringify({
                 success: true,
                 symbol: sym,
-                minGainPct: mgPct,
+                mode: isAutoMode ? "auto" : "manual",
+                minGainPct: isAutoMode ? null : mgPct,
               }),
             );
           } catch (e: any) {
