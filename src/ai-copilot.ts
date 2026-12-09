@@ -13,6 +13,7 @@ export interface MacroNewsAssessment {
   blockBuys: boolean;
   lotSizeMultiplier: number;
   extraDropRequiredPct: number;
+  allowScheduleOverride?: boolean;
   headlinesCount: number;
   updatedAt: number;
 }
@@ -428,7 +429,7 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
       const panicHits = panicWords.filter((w) => joined.includes(w));
       const cautionHits = cautionWords.filter((w) => joined.includes(w));
 
-      if (btcChange24hPct <= -9.0 || panicHits.length >= 2) {
+      if (btcChange24hPct <= -9.0 || (panicHits.length >= 2 && btcChange24hPct <= -2.0)) {
         return {
           riskLevel: "PANICO_MACRO",
           score: 85,
@@ -437,11 +438,12 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
           blockBuys: true,
           lotSizeMultiplier: 0,
           extraDropRequiredPct: 4.0,
+          allowScheduleOverride: false,
           headlinesCount: headlines.length,
           updatedAt: Date.now()
         };
       }
-      if (btcChange24hPct <= -4.5 || btcChange1hPct <= -2.0 || panicHits.length === 1 || cautionHits.length >= 2) {
+      if (btcChange24hPct <= -4.5 || btcChange1hPct <= -2.0 || panicHits.length >= 1 || cautionHits.length >= 2) {
         return {
           riskLevel: "CAUTELA",
           score: 55,
@@ -450,6 +452,7 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
           blockBuys: false,
           lotSizeMultiplier: 0.5,
           extraDropRequiredPct: 1.5,
+          allowScheduleOverride: btcChange24hPct >= 4.0,
           headlinesCount: headlines.length,
           updatedAt: Date.now()
         };
@@ -462,6 +465,7 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
         blockBuys: false,
         lotSizeMultiplier: 1.0,
         extraDropRequiredPct: 0,
+        allowScheduleOverride: btcChange24hPct >= 4.0,
         headlinesCount: headlines.length,
         updatedAt: Date.now()
       };
@@ -526,6 +530,7 @@ ${context.radar.map(r => `• 📡 ${r.symbol}: $${r.curPrice} (RSI: ${r.rsi.toF
               blockBuys: level === "PANICO_MACRO",
               lotSizeMultiplier: level === "PANICO_MACRO" ? 0 : (level === "CAUTELA" ? 0.5 : 1.0),
               extraDropRequiredPct: level === "PANICO_MACRO" ? 4.0 : (level === "CAUTELA" ? 1.5 : 0),
+              allowScheduleOverride: level !== "PANICO_MACRO" && btcChange24hPct >= 4.0,
               headlinesCount: headlines.length,
               updatedAt: Date.now()
             };

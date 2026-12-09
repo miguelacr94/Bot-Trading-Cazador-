@@ -7593,7 +7593,20 @@ export class TrailingMasterBot {
                     bought = await this.checkBuyWatches(effectiveBotSpendable);
                 }
                 // Prioridad 1.5: Motor de Pullback en Tendencia Alcista (captura rallies en V en el primer descanso sano sin esperar piso 24h)
-                if (!bought && !pauseWin.paused && uniqueActiveCount < maxUniqueCoins && effectiveBotSpendable >= this.minUsdtToTrade) {
+                // Decisión dinámica del Agente IA: si hay rally alcista fuerte (BTC >= +4% en 24h y sin PANICO_MACRO), anula la pausa horaria automáticamente.
+                let aiRallyOverride = newsRisk?.allowScheduleOverride === true;
+                if (!aiRallyOverride && pauseWin.paused) {
+                    try {
+                        const btcT = await this.client.ticker24hr("BTCUSDT");
+                        if (parseFloat(btcT.data.priceChangePercent || "0") >= 4.0)
+                            aiRallyOverride = true;
+                    }
+                    catch { }
+                }
+                if (!bought && (!pauseWin.paused || aiRallyOverride) && uniqueActiveCount < maxUniqueCoins && effectiveBotSpendable >= this.minUsdtToTrade) {
+                    if (pauseWin.paused && aiRallyOverride) {
+                        console.log(`🧠🚀 [AGENTE IA: ANULACIÓN DINÁMICA DE HORARIO] Rally alcista fuerte detectado (BTC >= +4% 24h). Motor de Pullback habilitado sin esperar al reloj.`);
+                    }
                     bought = await this.checkUptrendPullbackOpportunities(effectiveBotSpendable, activeSymbols);
                 }
                 // Prioridad 2: Smart DCA (Refuerzo de Lote 2/3 en caídas profundas confirmadas; bloqueado en Veda de Viernes o alerta macro)
