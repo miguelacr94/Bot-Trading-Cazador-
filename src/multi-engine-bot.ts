@@ -72,6 +72,7 @@ interface ActivePosition {
   customTimeframe?: "15m" | "1h" | "4h" | "1d";
   customMinGainPct?: number;
   containmentStopLossPct?: number;
+  breakevenArmed?: boolean;
   lockedFloorGainPct?: number;
   lotId?: string;
   partialProfitTaken?: boolean;
@@ -2861,28 +2862,194 @@ export class TrailingMasterBot {
       const lotUsdt = Math.min(40, Math.max(this.minUsdtToTrade, Math.floor(availableUsdt * 0.85 * 100) / 100));
 
       this.lastUptrendPullbackTime = now;
-      console.log(`🚀 [MOTOR PULLBACK ALCISTA] Entrando en ${best.sym} ($${lotUsdt.toFixed(2)} USDT | 24h +${best.chg24h.toFixed(1)}% | Pullback ${best.pullbackPct.toFixed(2)}% | RSI15 ${best.rsi15.toFixed(1)} | CVD ${best.cvd10.toFixed(0)}%)...`);
-      const ok = await this.executeSmartBuy(
+      // 📸 PROTOCOLO CAPTURA VIRTUAL + SEGURO DOBLE DINÁMICO:
+      // En lugar de comprar directo en el primer giro (donde suele venir una barrida -2%),
+      // fotografiamos la entrada como Captura Virtual y esperamos la caída dinámica + Seguro Doble.
+      await this.registerShadowCapture(
         best.sym,
+        best.curPrice,
         lotUsdt,
-        `🚀 Pullback en Rally Alcista (+${best.chg24h.toFixed(1)}% 24h | Descanso ${best.pullbackPct.toFixed(1)}%)`,
+        `🚀 Pullback Alcista (+${best.chg24h.toFixed(1)}% 24h | Descanso ${best.pullbackPct.toFixed(1)}%)`,
         "trailing_rebound"
       );
-      if (ok) {
-        await this.notifier.send(
-          `🚀 <b>[MOTOR PULLBACK ALCISTA: COMPRA AUTOMÁTICA]</b>\n\n` +
-          `• <b>Moneda:</b> <b>${best.sym}</b> a $${fmtPrice(best.curPrice)}\n` +
-          `• 💵 <b>Inversión:</b> $${lotUsdt.toFixed(2)} USDT\n` +
-          `• 📈 <b>Tendencia 24h:</b> +${best.chg24h.toFixed(1)}% (Precio > EMA20 1h)\n` +
-          `• 🎯 <b>Entrada en descanso sano:</b> ${best.pullbackPct.toFixed(2)}% desde pico 2h | RSI 15m ${best.rsi15.toFixed(1)} | Vela verde | CVD ${best.cvd10.toFixed(0)}%\n` +
-          `• 🛡️ <b>Protección:</b> Stop-Loss de Contención + Trailing TP de rebotes grandes activo.`
-        );
-      }
-      return ok;
+      return true;
     } catch (e: any) {
       console.error("Error en checkUptrendPullbackOpportunities:", e.message);
       return false;
     }
+  }
+
+  /**
+   * 📸 REGISTRA UNA CAPTURA VIRTUAL (SHADOW CAPTURE) CON UMBRALES DINÁMICOS POR VOLATILIDAD (ATR / RANGO 24H):
+   * - Caída requerida dinámica: 1.2% a 3.8% (28% del rango 24h, x1.15 en CAUTELA)
+   * - Rebote requerido Seguro 1 dinámico: 0.30% a 1.00% (65% del ATR 15m)
+   * - Seguro 2: 2 velas seguidas de 5m verdes + CVD >= 56% + BTC CVD >= 50%
+   */
+  private async registerShadowCapture(
+    symbol: string,
+    capturePrice: number,
+    amountUsdt: number,
+    source: string,
+    strategy: "trailing_rebound" | "smart_dca" | "micro_grid" | "cazador_weekend" | "panic_bounce_sniper" = "trailing_rebound"
+  ): Promise<void> {
+    if (this.isBuyDisabledForSymbol(symbol)) return;
+    if (!this.controls.strategySettings) this.controls.strategySettings = {};
+    if (!this.controls.strategySettings.shadowCaptures || typeof this.controls.strategySettings.shadowCaptures !== "object") {
+      this.controls.strategySettings.shadowCaptures = {};
+    }
+    const existing = this.controls.strategySettings.shadowCaptures[symbol];
+    if (existing && Date.now() < (existing.expiresAt || 0)) {
+      return; // Ya existe una captura virtual activa para esta moneda
+    }
+
+    let range24hPct = 6.0;
+    let atr15mPct = 0.70;
+    try {
+      const [t24, k15] = await Promise.all([
+        this.client.ticker24hr(symbol),
+        this.client.klines(symbol, "15m", { limit: 15 })
+      ]);
+      const hi = parseFloat(t24.data.highPrice || "0");
+      const lo = parseFloat(t24.data.lowPrice || "0");
+      if (lo > 0 && hi > lo) range24hPct = ((hi - lo) / lo) * 100;
+      const candleRanges = k15.data.slice(-14).map((c: any) => {
+        const h = parseFloat(c[2] || "0");
+        const l = parseFloat(c[3] || "0");
+        return l > 0 ? ((h - l) / l) * 100 : 0.6;
+      });
+      if (candleRanges.length > 0) {
+        atr15mPct = candleRanges.reduce((a: number, b: number) => a + b, 0) / candleRanges.length;
+      }
+    } catch {}
+
+    const newsRisk = this.macroNewsState || this.controls.strategySettings?.macroNewsState;
+    const cautionBoost = newsRisk?.riskLevel === "CAUTELA" ? 1.15 : 1.0;
+    const requiredDropPct = Number(Math.max(1.2, Math.min(3.8, range24hPct * 0.28 * cautionBoost)).toFixed(2));
+    const requiredBouncePct = Number(Math.max(0.30, Math.min(1.00, atr15mPct * 0.65)).toFixed(2));
+
+    const now = Date.now();
+    this.controls.strategySettings.shadowCaptures[symbol] = {
+      symbol,
+      capturePrice,
+      lowestPrice: capturePrice,
+      curPrice: capturePrice,
+      capturedAt: now,
+      expiresAt: now + 4 * 60 * 60 * 1000, // Expira en 4h si no da el descuento
+      requiredDropPct,
+      requiredBouncePct,
+      range24hPct: Number(range24hPct.toFixed(1)),
+      dropReached: false,
+      amountUsdt: Number(amountUsdt.toFixed(2)),
+      source,
+      strategy
+    };
+    this.saveStrategyControls();
+    console.log(`📸 [CAPTURA VIRTUAL INICIADA: ${symbol}] Precio captura $${fmtPrice(capturePrice)} | Esperando caída dinámica -${requiredDropPct}% (Rango 24h ${range24hPct.toFixed(1)}%) + Seguro Doble (rebote +${requiredBouncePct}% + 2 velas 5m verdes + CVD >= 56%).`);
+  }
+
+  /**
+   * 🛡️🛡️ EVALÚA LAS CAPTURAS VIRTUALES EN VIVO Y EJECUTA COMPRA REAL SOLO AL CUMPLIR SEGURO DOBLE DINÁMICO
+   */
+  private async evaluateShadowCaptures(botSpendableUsdt: number, activeSymbols: Set<string>): Promise<boolean> {
+    const captures = this.controls.strategySettings?.shadowCaptures;
+    if (!captures || typeof captures !== "object") return false;
+    const keys = Object.keys(captures);
+    if (keys.length === 0) return false;
+
+    let btcCvd = 50;
+    try {
+      const btcK5 = await this.client.klines("BTCUSDT", "5m", { limit: 3 });
+      const bLast = btcK5.data[btcK5.data.length - 1];
+      const bPrev = btcK5.data[btcK5.data.length - 2];
+      const bTot = parseFloat(bLast[7] || "0") + parseFloat(bPrev[7] || "0");
+      const bBuy = parseFloat(bLast[10] || "0") + parseFloat(bPrev[10] || "0");
+      btcCvd = bTot > 0 ? (bBuy / bTot) * 100 : 50;
+    } catch {}
+
+    let changed = false;
+    const now = Date.now();
+    for (const sym of keys) {
+      const cap = captures[sym];
+      if (!cap) continue;
+      if (activeSymbols.has(sym) || this.isBuyDisabledForSymbol(sym) || now >= (cap.expiresAt || 0)) {
+        delete captures[sym];
+        changed = true;
+        continue;
+      }
+
+      try {
+        const k5 = await this.client.klines(sym, "5m", { limit: 3 });
+        const last = k5.data[k5.data.length - 1];
+        const prev = k5.data[k5.data.length - 2];
+        const curPrice = parseFloat(last[4]);
+        const openLast = parseFloat(last[1]);
+        const openPrev = parseFloat(prev[1]);
+        const closePrev = parseFloat(prev[4]);
+        if (curPrice <= 0) continue;
+
+        cap.curPrice = curPrice;
+        if (curPrice < cap.lowestPrice) {
+          cap.lowestPrice = curPrice;
+          changed = true;
+        }
+
+        // Si nunca dio el descuento y se escapó +2.5% arriba de la captura, descartar (no perseguir caro)
+        const changeFromCapturePct = ((curPrice - cap.capturePrice) / cap.capturePrice) * 100;
+        if (!cap.dropReached && changeFromCapturePct >= 2.5) {
+          console.log(`📸❌ [CAPTURA EXPIRADA: ${sym}] Subió +${changeFromCapturePct.toFixed(2)}% sin dar el descuento. Descartada para no comprar caro.`);
+          delete captures[sym];
+          changed = true;
+          continue;
+        }
+
+        const maxDropFromCapturePct = ((cap.lowestPrice - cap.capturePrice) / cap.capturePrice) * 100;
+        if (!cap.dropReached && maxDropFromCapturePct <= -cap.requiredDropPct) {
+          cap.dropReached = true;
+          changed = true;
+          console.log(`📸✅ [DESCUENTO DE CAPTURA ALCANZADO: ${sym}] Cayó ${maxDropFromCapturePct.toFixed(2)}% (req -${cap.requiredDropPct}%). Esperando Seguro Doble (rebote +${cap.requiredBouncePct}% + 2 velas 5m verdes + CVD >= 56%)...`);
+        }
+
+        if (cap.dropReached && botSpendableUsdt >= this.minUsdtToTrade) {
+          const bounceFromLowPct = cap.lowestPrice > 0 ? ((curPrice - cap.lowestPrice) / cap.lowestPrice) * 100 : 0;
+          const twoGreenCandles = curPrice > openLast && closePrev > openPrev;
+          const totVol = parseFloat(last[7] || "0") + parseFloat(prev[7] || "0");
+          const buyVol = parseFloat(last[10] || "0") + parseFloat(prev[10] || "0");
+          const cvd = totVol > 0 ? (buyVol / totVol) * 100 : 50;
+
+          // 🛡️🛡️ SEGURO DOBLE DINÁMICO:
+          // Seguro 1: Rebote dinámico >= requiredBouncePct desde el piso de captura
+          // Seguro 2: 2 velas 5m verdes seguidas + CVD >= 56% + BTC CVD >= 50%
+          if (bounceFromLowPct >= cap.requiredBouncePct && twoGreenCandles && cvd >= 56 && btcCvd >= 50) {
+            const amountToBuy = Math.min(cap.amountUsdt || botSpendableUsdt, botSpendableUsdt);
+            if (amountToBuy < this.minUsdtToTrade) continue;
+            const savingsPct = Math.abs(changeFromCapturePct);
+            console.log(`🛡️🛡️🚀 [SEGURO DOBLE CONFIRMADO: ${sym}] Comprando $${amountToBuy.toFixed(2)} USDT a $${fmtPrice(curPrice)} (${changeFromCapturePct.toFixed(2)}% mejor que captura $${fmtPrice(cap.capturePrice)} | Rebote +${bounceFromLowPct.toFixed(2)}% | CVD ${cvd.toFixed(0)}%)`);
+            const ok = await this.executeSmartBuy(
+              sym,
+              amountToBuy,
+              `🛡️ Seguro Doble Post-Captura (${changeFromCapturePct.toFixed(1)}% descuento)`,
+              cap.strategy || "trailing_rebound"
+            );
+            if (ok) {
+              delete captures[sym];
+              this.saveStrategyControls();
+              await this.notifier.send(
+                `📸🛡️ <b>[COMPRA REAL CON SEGURO DOBLE DINÁMICO]</b>\n\n` +
+                `• <b>Moneda:</b> <b>${sym}</b> a $${fmtPrice(curPrice)}\n` +
+                `• 📸 <b>Captura virtual inicial:</b> $${fmtPrice(cap.capturePrice)}\n` +
+                `• 💎 <b>Descuento ahorrado:</b> <b>${changeFromCapturePct.toFixed(2)}%</b> (piso en $${fmtPrice(cap.lowestPrice)})\n` +
+                `• 🛡️ <b>Seguro Doble:</b> Rebote +${bounceFromLowPct.toFixed(2)}% (req +${cap.requiredBouncePct}%) + 2 velas 5m verdes + CVD ${cvd.toFixed(0)}%\n` +
+                `• 💵 <b>Inversión:</b> $${amountToBuy.toFixed(2)} USDT (con Breakeven automático al +1.5%)`
+              );
+              return true;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    if (changed) this.saveStrategyControls();
+    return false;
   }
 
   async executeSmartDca(pos: ActivePosition, usdtAmount: number): Promise<boolean> {
@@ -3738,6 +3905,23 @@ export class TrailingMasterBot {
         const currentPeakGain = pos.highestPrice > pos.buyPrice
           ? Math.max(gainPct, ((pos.highestPrice - pos.buyPrice) / pos.buyPrice) * 100)
           : gainPct;
+
+        // 🔒 BREAKEVEN AUTOMÁTICO ("Ganadora jamás vuelve a rojo"):
+        // Si una posición nueva (con SL de contención) ya subió >= +1.50%, arma piso protector en +0.50% bruto (~+0.30% neto tras comisiones).
+        if (pos.containmentStopLossPct && currentPeakGain >= 1.50 && !pos.breakevenArmed) {
+          pos.breakevenArmed = true;
+          this.saveTrailingPositions();
+          console.log(`🔒 [BREAKEVEN AUTOMÁTICO ARMADO: ${symbol}] Alcanzó +${currentPeakGain.toFixed(2)}% -> Piso blindado en +0.50% (no volverá a rojo).`);
+        }
+        if (pos.breakevenArmed && !pos.activated && gainPct <= 0.55 && gainPct >= 0.46) {
+          console.log(`🔒✅ [BREAKEVEN PROTEGIDO EJECUTADO: ${symbol}] Protegiendo operación en +${gainPct.toFixed(2)}% tras pico +${currentPeakGain.toFixed(2)}% (evitando volver a pérdida).`);
+          const soldBe = await this.executeTrailingSell(pos, curPrice, false, false, "BREAKEVEN_PROTEGIDO");
+          if (soldBe) {
+            this.activeTrailingPositions.delete(symbol);
+            this.saveTrailingPositions();
+            continue;
+          }
+        }
         const minPeakToArmRatchet = Math.max(0.82, effectiveCustomMinGain || 0);
         let autoRatchetFloor = 0;
         if (currentPeakGain >= minPeakToArmRatchet) {
@@ -8367,10 +8551,15 @@ export class TrailingMasterBot {
         const effectiveBotSpendable = Math.floor(botSpendableUsdt * newsLotMult * 100) / 100;
         const secondaryPoolUsdt = Math.max(0, Math.round(sessionPlan.spendableUsdt * newsLotMult * 100) / 100);
 
-        // Prioridad 0: Memoria de Recuperación Post-Stop-Loss (recompra más abajo con giro comprador confirmado)
+        // Prioridad 0: Memoria de Recuperación Post-Stop-Loss (recompra más abajo o rebote en V)
         let bought = false;
         if (uniqueActiveCount < maxUniqueCoins && effectiveBotSpendable >= this.minUsdtToTrade) {
           bought = await this.checkLossRecoveryOpportunities(effectiveBotSpendable, activeSymbols);
+        }
+
+        // Prioridad 0.5: 📸 Evaluar Capturas Virtuales en vivo (Seguro Doble Dinámico)
+        if (!bought && uniqueActiveCount < maxUniqueCoins && effectiveBotSpendable >= this.minUsdtToTrade) {
+          bought = await this.evaluateShadowCaptures(effectiveBotSpendable, activeSymbols);
         }
 
         // Prioridad 1: Cacería Quirúrgica de Rebote (en Hora Pausa solo dispara si se activa isAtypicalMarketException)

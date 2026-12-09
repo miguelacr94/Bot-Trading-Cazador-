@@ -101,6 +101,7 @@ export class DashboardServer {
     cachedCrisisRecovery = null;
     cachedMacroNewsState = null;
     cachedDisabledBuySymbols = [];
+    cachedShadowCaptures = {};
     cachedWatchlistSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "PEPEUSDT", "DOGEUSDT"];
     cachedPositions = [];
     constructor(port = PORT) {
@@ -1228,6 +1229,7 @@ export class DashboardServer {
             })(),
             macroNewsState: this.cachedMacroNewsState || null,
             disabledBuySymbols: this.cachedDisabledBuySymbols || [],
+            shadowCaptures: Object.values(this.cachedShadowCaptures || {}),
             watchlistSymbols: this.cachedWatchlistSymbols || ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "PEPEUSDT", "DOGEUSDT"],
             futuresTelemetry,
             recoveryTracker: (() => {
@@ -1462,6 +1464,12 @@ export class DashboardServer {
             if (controls && controls.strategySettings) {
                 if (Array.isArray(controls.strategySettings.disabledBuySymbols)) {
                     this.cachedDisabledBuySymbols = controls.strategySettings.disabledBuySymbols;
+                }
+                if (controls.strategySettings.shadowCaptures && typeof controls.strategySettings.shadowCaptures === "object") {
+                    this.cachedShadowCaptures = controls.strategySettings.shadowCaptures;
+                }
+                else {
+                    this.cachedShadowCaptures = {};
                 }
                 const coreW = Array.isArray(controls.coreWatchlist || controls.strategySettings.coreWatchlist)
                     ? (controls.coreWatchlist || controls.strategySettings.coreWatchlist)

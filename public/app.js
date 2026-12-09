@@ -955,6 +955,38 @@
     });
   }
 
+  function renderShadowCaptures(d) {
+    const box = $("shadow-captures-box");
+    const listEl = $("shadow-captures-list");
+    const countEl = $("shadow-captures-count");
+    if (!box || !listEl) return;
+    const caps = Array.isArray(d.shadowCaptures) ? d.shadowCaptures : [];
+    if (caps.length === 0) {
+      box.style.display = "none";
+      return;
+    }
+    box.style.display = "block";
+    if (countEl) countEl.textContent = `${caps.length} en vigilancia`;
+    listEl.innerHTML = caps.map((c) => {
+      const shortSym = (c.symbol || "").replace("USDT", "");
+      const capP = Number(c.capturePrice || 0);
+      const lowP = Number(c.lowestPrice || capP);
+      const curP = Number(c.curPrice || capP);
+      const dropPct = capP > 0 ? ((lowP - capP) / capP) * 100 : 0;
+      const statusHtml = c.dropReached
+        ? `<span style="color:#34d399; font-weight:700;">🛡️ Descuento cumplido (${dropPct.toFixed(2)}%) · Esperando rebote +${Number(c.requiredBouncePct || 0.4).toFixed(2)}% + 2 velas verdes</span>`
+        : `<span style="color:#fcd34d;">📉 Caída actual: ${dropPct.toFixed(2)}% / Req: -${Number(c.requiredDropPct || 2.0).toFixed(2)}%</span>`;
+      return `<div style="background:rgba(15,23,42,0.75); border:1px solid rgba(139,92,246,0.3); border-radius:8px; padding:8px 12px; font-size:0.78rem; color:#e2e8f0; min-width:240px; flex:1;">
+        <div style="display:flex; justify-content:space-between; font-weight:700; margin-bottom:4px;">
+          <span>📸 ${shortSym}</span>
+          <span style="color:#c4b5fd;">$${Number(c.amountUsdt || 0).toFixed(2)} USDT</span>
+        </div>
+        <div style="font-size:0.73rem; color:#94a3b8; margin-bottom:3px;">Captura: $${capP} · Actual: $${curP} · Piso: $${lowP}</div>
+        <div style="font-size:0.73rem;">${statusHtml}</div>
+      </div>`;
+    }).join("");
+  }
+
   function renderPositions(list) {
     window.latestPositions = list || [];
     const box = $("positions-container");
@@ -3259,6 +3291,7 @@
 
       renderPositions(d.positions);
       renderCoinBuyToggles(d);
+      renderShadowCaptures(d);
       renderFridayBenchmark(d.fridayBenchmark);
       renderRadar(d.radar);
       renderHistory(d.recentCycles);
