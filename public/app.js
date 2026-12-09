@@ -892,6 +892,69 @@
     });
   }
 
+  let lastCoinToggleSig = "";
+  function renderCoinBuyToggles(d) {
+    const container = $("coin-buy-toggles-list");
+    const countEl = $("coin-toggles-count");
+    if (!container) return;
+    const allCoins = Array.isArray(d.watchlistSymbols) && d.watchlistSymbols.length > 0
+      ? d.watchlistSymbols
+      : ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "PEPEUSDT", "DOGEUSDT"];
+    const disabledSet = new Set(Array.isArray(d.disabledBuySymbols) ? d.disabledBuySymbols : []);
+    const sig = allCoins.join(",") + "|" + Array.from(disabledSet).sort().join(",");
+    if (sig === lastCoinToggleSig) return;
+    lastCoinToggleSig = sig;
+
+    const enabledCount = allCoins.filter((s) => !disabledSet.has(s)).length;
+    if (countEl) {
+      countEl.textContent = `${enabledCount}/${allCoins.length} activas`;
+    }
+
+    container.innerHTML = "";
+    allCoins.forEach((sym) => {
+      const isEnabled = !disabledSet.has(sym);
+      const shortName = sym.replace("USDT", "");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.sym = sym;
+      btn.style.cssText = isEnabled
+        ? "padding:6px 12px; border-radius:8px; font-size:0.78rem; font-weight:700; cursor:pointer; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.16); color:#6ee7b7; transition:all 0.15s;"
+        : "padding:6px 12px; border-radius:8px; font-size:0.78rem; font-weight:700; cursor:pointer; border:1px solid rgba(239,68,68,0.45); background:rgba(239,68,68,0.14); color:#fca5a5; opacity:0.85; transition:all 0.15s;";
+      btn.textContent = isEnabled ? `✅ ${shortName}` : `⛔ ${shortName} (Solo venta)`;
+      btn.title = isEnabled
+        ? `Click para PAUSAR futuras compras de ${shortName}`
+        : `Click para REACTIVAR futuras compras de ${shortName}`;
+      btn.addEventListener("click", async () => {
+        const nextEnabled = !isEnabled;
+        btn.disabled = true;
+        btn.style.opacity = "0.5";
+        try {
+          const res = await fetch("/api/strategies/coin-toggle", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ symbol: sym, enabled: nextEnabled })
+          });
+          const resp = await res.json();
+          if (res.ok && resp.success) {
+            lastCoinToggleSig = "";
+            d.disabledBuySymbols = resp.disabledBuySymbols || [];
+            renderCoinBuyToggles(d);
+            if (typeof showToast === "function") {
+              showToast(nextEnabled
+                ? `✅ ${shortName} reactivada para futuras compras`
+                : `⛔ ${shortName} pausada para futuras compras (las abiertas siguen vendiéndose)`);
+            }
+          }
+        } catch (err) {
+          console.error("Error toggling coin:", err);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      container.appendChild(btn);
+    });
+  }
+
   function renderPositions(list) {
     window.latestPositions = list || [];
     const box = $("positions-container");
@@ -3195,6 +3258,7 @@
       }
 
       renderPositions(d.positions);
+      renderCoinBuyToggles(d);
       renderFridayBenchmark(d.fridayBenchmark);
       renderRadar(d.radar);
       renderHistory(d.recentCycles);

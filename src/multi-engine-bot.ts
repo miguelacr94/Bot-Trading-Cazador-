@@ -2464,11 +2464,19 @@ export class TrailingMasterBot {
     console.log(alertMsg.replace(/<[^>]*>/g, ""));
   }
 
+  private isBuyDisabledForSymbol(symbol: string): boolean {
+    const clean = (symbol || "").trim().toUpperCase().split("_")[0];
+    const list: string[] = Array.isArray(this.controls?.strategySettings?.disabledBuySymbols)
+      ? this.controls.strategySettings.disabledBuySymbols
+      : [];
+    return list.includes(clean);
+  }
+
   /**
-   * 🧠 MOTOR DE RECUPERACIÓN POST-STOP-LOSS (LOSS-RECOVERY REBUY):
-   * Si una moneda salió por Contención Stop-Loss (ej. -4%), el bot la vigila hasta que caiga al menos -2% más abajo (-6%+)
-   * y confirme giro comprador real (vela 5m verde + CVD >= 55% + BTC CVD >= 50%) para recomprarla más barata
-   * con meta automática de recuperación (+lossPct + 0.80%) y Trailing libre si sigue subiendo.
+   * 🧠 MOTOR DE RECUPERACIÓN POST-STOP-LOSS (DOBLE RECUPERACIÓN: CAÍDA PROFUNDA O REBOTE EN V):
+   * - Caso A (Sigue cayendo): recompra más abajo (<= targetRebuyMaxPrice) con vela verde + CVD >= 54%.
+   * - Caso B (Rebote en V / falso susto): si recupera >= exitPrice + 0.6% (hasta +3.5%) con vela verde + CVD >= 56%, recompra al vuelo.
+   * - Fija automáticamente meta de recuperación exacta = lossPct + 1.50% (recupera el 100% de la pérdida + ganancia neta).
    */
   private async checkLossRecoveryOpportunities(botSpendableUsdt: number, activeSymbols: Set<string>): Promise<boolean> {
     const memory = this.controls.strategySettings?.lossRecoveryMemory;
@@ -2496,6 +2504,7 @@ export class TrailingMasterBot {
 
       for (const mem of entries) {
         if (!mem || !mem.symbol || activeSymbols.has(mem.symbol)) continue;
+        if (this.isBuyDisabledForSymbol(mem.symbol)) continue;
         // Anti-bucle: máximo 1 re-entrada automática por ciclo de pérdida
         if ((mem.attempts || 1) > 1) continue;
         // Esperar al menos 15 min tras el Stop-Loss para evitar re-entrar en la misma vela roja
@@ -2510,15 +2519,19 @@ export class TrailingMasterBot {
         const bq = parseFloat(last[10] || "0") + parseFloat(prev[10] || "0");
         const cvd = tq > 0 ? (bq / tq) * 100 : 50;
 
-        if (curPrice <= mem.targetRebuyMaxPrice && curPrice >= o && cvd >= 55) {
+        const hitDipRebuy = curPrice <= mem.targetRebuyMaxPrice && curPrice >= o && cvd >= 54;
+        const hitVBounceRebuy = mem.exitPrice > 0 && curPrice >= mem.exitPrice * 1.006 && curPrice <= mem.exitPrice * 1.035 && curPrice >= o && cvd >= 56;
+
+        if (hitDipRebuy || hitVBounceRebuy) {
           const amountToUse = Math.min(mem.capitalUsdt || botSpendableUsdt, botSpendableUsdt);
           if (amountToUse < this.minUsdtToTrade) continue;
-          const recoveryMinGain = Number(Math.max(1.5, mem.lossPct + 0.80).toFixed(2));
-          console.log(`🧠🚀 [RE-ENTRADA DE RECUPERACIÓN: ${mem.symbol}] Precio $${fmtPrice(curPrice)} <= objetivo $${fmtPrice(mem.targetRebuyMaxPrice)} con CVD ${cvd.toFixed(0)}%. Recomprando $${amountToUse.toFixed(2)} USDT con meta +${recoveryMinGain}% para recuperar -$${mem.lossUsdt.toFixed(2)} y sumar ganancia.`);
+          const recoveryMinGain = Number(Math.max(2.0, mem.lossPct + 1.50).toFixed(2));
+          const modeLabel = hitDipRebuy ? "CAÍDA PROFUNDA" : "REBOTE EN V";
+          console.log(`🧠🚀 [RE-ENTRADA DE RECUPERACIÓN ${modeLabel}: ${mem.symbol}] Precio $${fmtPrice(curPrice)} | CVD ${cvd.toFixed(0)}%. Recomprando $${amountToUse.toFixed(2)} USDT con meta +${recoveryMinGain}% para recuperar -$${mem.lossUsdt.toFixed(2)} + ganancia.`);
           const ok = await this.executeSmartBuy(
             mem.symbol,
             amountToUse,
-            `Recuperación Post-SL (Meta +${recoveryMinGain}%)`,
+            `Recuperación Post-SL ${modeLabel} (Meta +${recoveryMinGain}%)`,
             "trailing_rebound",
             { customMinGainPct: recoveryMinGain }
           );
@@ -2794,9 +2807,15 @@ export class TrailingMasterBot {
       if (availableUsdt < this.minUsdtToTrade) return false;
       if (now - this.lastUptrendPullbackTime < 30 * 60 * 1000) return false; // Cooldown 30 min
 
+      let btcChg24h = 0;
+      try {
+        const btcT24 = await this.client.ticker24hr("BTCUSDT");
+        btcChg24h = parseFloat(btcT24.data.priceChangePercent || "0");
+      } catch {}
+
       const candidates: Array<{ sym: string; curPrice: number; chg24h: number; pullbackPct: number; rsi15: number; cvd10: number; score: number }> = [];
       for (const sym of this.watchlist) {
-        if (activeSymbols.has(sym)) continue;
+        if (activeSymbols.has(sym) || this.isBuyDisabledForSymbol(sym)) continue;
         try {
           const [t24, k1h, k15, k5] = await Promise.all([
             this.client.ticker24hr(sym),
@@ -2807,6 +2826,8 @@ export class TrailingMasterBot {
           const curPrice = parseFloat(t24.data.lastPrice || "0");
           const chg24h = parseFloat(t24.data.priceChangePercent || "0");
           if (curPrice <= 0 || chg24h < 2.5) continue;
+          // Filtro de Fuerza Relativa vs BTC: evitar monedas rezagadas/débiles cuando BTC está fuerte
+          if (btcChg24h >= 1.5 && chg24h <= -2.0) continue;
 
           const closes1h = k1h.data.map((k: any) => parseFloat(k[4]));
           const ema20 = closes1h.slice(-20).reduce((a: number, b: number) => a + b, 0) / Math.min(20, closes1h.length);
@@ -4437,6 +4458,10 @@ export class TrailingMasterBot {
     meta?: { coinRange24hPct?: number; upsideGapPct?: number; convictionTier?: "ESTANDAR" | "IMPULSO" | "ALTA_VOLATILIDAD" | "MAXIMA_BRECHA"; customMinGainPct?: number; containmentStopLossPct?: number; customCallbackPct?: number }
   ): Promise<boolean> {
     try {
+      if (this.isBuyDisabledForSymbol(symbol)) {
+        console.log(`⛔ [MONEDA PAUSADA PARA COMPRAS] ${symbol} desactivada por el usuario en el Dashboard. Compra omitida.`);
+        return false;
+      }
       const investStr = (usdtAmount - 0.15).toFixed(2);
       console.log(`🚀 [${source}] Ejecutando compra de ${investStr} USDT en ${symbol} con Trailing Stop...`);
 
@@ -4468,7 +4493,7 @@ export class TrailingMasterBot {
 
       const isMemeCoin = this.memeWatchlist.includes(symbol) || symbol.includes("PEPE") || symbol.includes("DOGE") || symbol.includes("BONK");
       const isMajorCoin = symbol === "BTCUSDT" || symbol === "ETHUSDT" || symbol === "BNBUSDT";
-      const defaultContainmentSL = meta?.containmentStopLossPct || (isMemeCoin ? 6.0 : (isMajorCoin ? 4.0 : 4.5));
+      const defaultContainmentSL = meta?.containmentStopLossPct || (isMemeCoin ? 7.5 : (isMajorCoin ? 5.5 : 6.5));
 
       // Registrar posición para Trailing Take Profit (las nuevas operaciones nacen con Contención Stop-Loss activa)
       this.activeTrailingPositions.set(symbol, {

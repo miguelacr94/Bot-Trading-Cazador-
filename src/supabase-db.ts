@@ -129,6 +129,7 @@ export class SupabaseDbService {
         lossRecoveryMemory: controls.strategySettings?.lossRecoveryMemory || {},
         macroNewsState: controls.strategySettings?.macroNewsState || null,
         crisisRecovery: controls.strategySettings?.crisisRecovery || null,
+        disabledBuySymbols: Array.isArray(controls.strategySettings?.disabledBuySymbols) ? controls.strategySettings.disabledBuySymbols : [],
         rejectedSuggestions: controls.rejectedSuggestions || controls.strategySettings?.rejectedSuggestions || {},
         marketRanges: controls.marketRanges || controls.strategySettings?.marketRanges || {},
         coreWatchlist,

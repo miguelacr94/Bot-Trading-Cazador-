@@ -107,6 +107,8 @@ export class DashboardServer {
   private cachedRecoveryTracker: any = null;
   private cachedCrisisRecovery: any = null;
   private cachedMacroNewsState: any = null;
+  private cachedDisabledBuySymbols: string[] = [];
+  private cachedWatchlistSymbols: string[] = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "PEPEUSDT", "DOGEUSDT"];
   private cachedPositions: [string, any][] = [];
 
   constructor(port = PORT) {
@@ -1264,6 +1266,8 @@ export class DashboardServer {
         return filtered.slice(-70).reverse();
       })(),
       macroNewsState: this.cachedMacroNewsState || null,
+      disabledBuySymbols: this.cachedDisabledBuySymbols || [],
+      watchlistSymbols: this.cachedWatchlistSymbols || ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "PEPEUSDT", "DOGEUSDT"],
       futuresTelemetry,
       recoveryTracker: (() => {
         const baseTracker = this.cachedRecoveryTracker || this.getRecoveryTracker() || { targetUsdt: 100.00, recoveredUsdt: 0, tradesCount: 0 };
@@ -1493,6 +1497,18 @@ export class DashboardServer {
       }
       if (controls && controls.strategySettings && controls.strategySettings.macroNewsState) {
         this.cachedMacroNewsState = controls.strategySettings.macroNewsState;
+      }
+      if (controls && controls.strategySettings) {
+        if (Array.isArray(controls.strategySettings.disabledBuySymbols)) {
+          this.cachedDisabledBuySymbols = controls.strategySettings.disabledBuySymbols;
+        }
+        const coreW = Array.isArray(controls.coreWatchlist || controls.strategySettings.coreWatchlist)
+          ? (controls.coreWatchlist || controls.strategySettings.coreWatchlist)
+          : ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT"];
+        const memeW = Array.isArray(controls.memeWatchlist || controls.strategySettings.memeWatchlist)
+          ? (controls.memeWatchlist || controls.strategySettings.memeWatchlist)
+          : ["PEPEUSDT", "DOGEUSDT"];
+        this.cachedWatchlistSymbols = Array.from(new Set([...coreW, ...memeW]));
       }
 
       const closed = await supabaseDb.loadClosedTrades(100);
@@ -2364,6 +2380,46 @@ export class DashboardServer {
                 callbackPct: cbPct,
               }),
             );
+          } catch (e: any) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: e.message }));
+          }
+        });
+        return;
+      }
+
+      if (
+        parsedUrl.pathname === "/api/strategies/coin-toggle" &&
+        req.method === "POST"
+      ) {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", async () => {
+          try {
+            const data = JSON.parse(body || "{}");
+            const rawSym = String(data.symbol || "").trim().toUpperCase().split("_")[0];
+            const sym = rawSym ? (rawSym.endsWith("USDT") ? rawSym : rawSym + "USDT") : "";
+            const enabled = data.enabled !== false;
+            if (!sym) {
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: "Símbolo requerido." }));
+              return;
+            }
+            const controls = await this.loadControls();
+            if (!controls.strategySettings) controls.strategySettings = {};
+            const currentDisabled: string[] = Array.isArray(controls.strategySettings.disabledBuySymbols)
+              ? [...controls.strategySettings.disabledBuySymbols]
+              : [];
+            const nextSet = new Set(currentDisabled);
+            if (enabled) nextSet.delete(sym);
+            else nextSet.add(sym);
+            const nextDisabled = Array.from(nextSet);
+            controls.strategySettings.disabledBuySymbols = nextDisabled;
+            this.cachedDisabledBuySymbols = nextDisabled;
+            await this.saveControls(controls);
+
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ success: true, symbol: sym, enabled, disabledBuySymbols: nextDisabled }));
           } catch (e: any) {
             res.writeHead(400, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: e.message }));
