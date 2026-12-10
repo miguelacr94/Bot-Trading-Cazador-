@@ -2567,19 +2567,18 @@ export class TrailingMasterBot {
           if (amountToUse < this.minUsdtToTrade) continue;
           const recoveryMinGain = Number(Math.max(2.0, mem.lossPct + 1.50).toFixed(2));
           const modeLabel = hitDipRebuy ? "CAÍDA PROFUNDA" : "REBOTE EN V";
-          console.log(`🧠🚀 [RE-ENTRADA DE RECUPERACIÓN ${modeLabel}: ${mem.symbol}] Precio $${fmtPrice(curPrice)} | CVD ${cvd.toFixed(0)}%. Recomprando $${amountToUse.toFixed(2)} USDT con meta +${recoveryMinGain}% para recuperar -$${mem.lossUsdt.toFixed(2)} + ganancia.`);
-          const ok = await this.executeSmartBuy(
+          console.log(`🧠📸 [CAPTURA DE RECUPERACIÓN ${modeLabel}: ${mem.symbol}] Precio $${fmtPrice(curPrice)} | CVD ${cvd.toFixed(0)}%. Pasando por Seguro Doble Dinámico ($${amountToUse.toFixed(2)} USDT | meta +${recoveryMinGain}%).`);
+          await this.registerShadowCapture(
             mem.symbol,
+            curPrice,
             amountToUse,
             `Recuperación Post-SL ${modeLabel} (Meta +${recoveryMinGain}%)`,
             "trailing_rebound",
             { customMinGainPct: recoveryMinGain }
           );
-          if (ok) {
-            delete this.controls.strategySettings!.lossRecoveryMemory[mem.symbol];
-            this.saveStrategyControls();
-            return true;
-          }
+          delete this.controls.strategySettings!.lossRecoveryMemory[mem.symbol];
+          this.saveStrategyControls();
+          return true;
         }
       }
     } catch (e: any) {
@@ -2964,7 +2963,8 @@ export class TrailingMasterBot {
     capturePrice: number,
     amountUsdt: number,
     source: string,
-    strategy: "trailing_rebound" | "smart_dca" | "micro_grid" | "cazador_weekend" | "panic_bounce_sniper" = "trailing_rebound"
+    strategy: "trailing_rebound" | "smart_dca" | "micro_grid" | "cazador_weekend" | "panic_bounce_sniper" = "trailing_rebound",
+    meta?: { coinRange24hPct?: number; upsideGapPct?: number; convictionTier?: "ESTANDAR" | "IMPULSO" | "ALTA_VOLATILIDAD" | "MAXIMA_BRECHA"; customMinGainPct?: number }
   ): Promise<void> {
     if (this.isBuyDisabledForSymbol(symbol)) return;
     if (!this.controls.strategySettings) this.controls.strategySettings = {};
@@ -3015,7 +3015,8 @@ export class TrailingMasterBot {
       dropReached: false,
       amountUsdt: Number(amountUsdt.toFixed(2)),
       source,
-      strategy
+      strategy,
+      meta: meta || undefined
     };
     this.saveStrategyControls();
     console.log(`📸 [CAPTURA VIRTUAL INICIADA: ${symbol}] Precio captura $${fmtPrice(capturePrice)} | Esperando caída dinámica -${requiredDropPct}% (Rango 24h ${range24hPct.toFixed(1)}%) + Seguro Doble (rebote +${requiredBouncePct}% + 2 velas 5m verdes + CVD >= 56%).`);
@@ -3067,10 +3068,50 @@ export class TrailingMasterBot {
           changed = true;
         }
 
-        // Si nunca dio el descuento y se escapó +2.5% arriba de la captura, descartar (no perseguir caro)
+        // Si nunca dio el descuento y subió:
+        // - Entre +1.2% y +2.8%: Seguro Anti-Cuchillo (Ruptura Alcista Confirmada: Precio > EMA20 15m + 2 velas 15m verdes + CVD >= 58% + BTC CVD >= 54%)
+        // - Si pasa de +3.0% sin confirmar, descartar para no perseguir caro
         const changeFromCapturePct = ((curPrice - cap.capturePrice) / cap.capturePrice) * 100;
-        if (!cap.dropReached && changeFromCapturePct >= 2.5) {
-          console.log(`📸❌ [CAPTURA EXPIRADA: ${sym}] Subió +${changeFromCapturePct.toFixed(2)}% sin dar el descuento. Descartada para no comprar caro.`);
+        if (!cap.dropReached && changeFromCapturePct >= 1.2 && changeFromCapturePct <= 2.8 && botSpendableUsdt >= this.minUsdtToTrade) {
+          const totVol = parseFloat(last[7] || "0") + parseFloat(prev[7] || "0");
+          const buyVol = parseFloat(last[10] || "0") + parseFloat(prev[10] || "0");
+          const cvd = totVol > 0 ? (buyVol / totVol) * 100 : 50;
+          if (cvd >= 58 && btcCvd >= 54 && curPrice > openLast) {
+            try {
+              const k15 = await this.client.klines(sym, "15m", { limit: 25 });
+              const closes15 = k15.data.map((c: any) => parseFloat(c[4]));
+              const opens15 = k15.data.map((c: any) => parseFloat(c[1]));
+              const ema20_15 = closes15.slice(-20).reduce((a: number, b: number) => a + b, 0) / Math.min(20, closes15.length);
+              const twoGreen15 = closes15[closes15.length - 1] > opens15[opens15.length - 1] && closes15[closes15.length - 2] > opens15[opens15.length - 2];
+              if (curPrice > ema20_15 && twoGreen15) {
+                const amountToBuy = Math.min(cap.amountUsdt || botSpendableUsdt, botSpendableUsdt);
+                if (amountToBuy >= this.minUsdtToTrade) {
+                  console.log(`🚀🛡️ [RUPTURA CONFIRMADA ANTI-CUCHILLO: ${sym}] Subió +${changeFromCapturePct.toFixed(2)}% > EMA20 15m + 2 velas 15m verdes + CVD ${cvd.toFixed(0)}%. Comprando $${amountToBuy.toFixed(2)} USDT!`);
+                  const ok = await this.executeSmartBuy(
+                    sym,
+                    amountToBuy,
+                    `🚀 Ruptura Alcista Confirmada (+${changeFromCapturePct.toFixed(1)}% s/captura)`,
+                    cap.strategy || "trailing_rebound",
+                    cap.meta
+                  );
+                  if (ok) {
+                    delete captures[sym];
+                    this.saveStrategyControls();
+                    await this.notifier.send(
+                      `🚀🛡️ <b>[COMPRA EN RUPTURA CONFIRMADA ANTI-CUCHILLO]</b>\n\n` +
+                      `• <b>Moneda:</b> <b>${sym}</b> a $${fmtPrice(curPrice)} (+${changeFromCapturePct.toFixed(2)}% sobre captura)\n` +
+                      `• 📊 <b>Confirmación triple:</b> Precio > EMA20 (15m) + 2 velas 15m verdes + CVD ${cvd.toFixed(0)}% (BTC ${btcCvd.toFixed(0)}%)\n` +
+                      `• 💵 <b>Inversión:</b> $${amountToBuy.toFixed(2)} USDT (Breakeven automático al +1.5%)`
+                    );
+                    return true;
+                  }
+                }
+              }
+            } catch {}
+          }
+        }
+        if (!cap.dropReached && changeFromCapturePct >= 3.0) {
+          console.log(`📸❌ [CAPTURA EXPIRADA: ${sym}] Subió +${changeFromCapturePct.toFixed(2)}% sin dar descuento ni ruptura limpia. Descartada.`);
           delete captures[sym];
           changed = true;
           continue;
@@ -3102,7 +3143,8 @@ export class TrailingMasterBot {
               sym,
               amountToBuy,
               `🛡️ Seguro Doble Post-Captura (${changeFromCapturePct.toFixed(1)}% descuento)`,
-              cap.strategy || "trailing_rebound"
+              cap.strategy || "trailing_rebound",
+              cap.meta
             );
             if (ok) {
               delete captures[sym];
@@ -5661,17 +5703,15 @@ export class TrailingMasterBot {
           const sourceDesc = strat === "cazador_weekend"
             ? `Cazador Weekend (piso ${w.lowestPrice}, Brecha +${upsideGapPct.toFixed(1)}%)`
             : `Trailing Buy [${convictionTier}] (piso ${w.lowestPrice}, Brecha +${upsideGapPct.toFixed(1)}%)`;
-          console.log(`✅ Rebote y giro 5m confirmado en ${sym} [${convictionTier} | Rango 24h ${coinVol.toFixed(1)}% | Brecha +${upsideGapPct.toFixed(1)}%]: piso ${w.lowestPrice} → ${cur} (+${bounce.toFixed(2)}%). Comprando ${amountToUse} USDT...`);
-          const ok = await this.executeSmartBuy(sym, amountToUse, sourceDesc, strat, {
+          console.log(`📸 Rebote detectado en ${sym} [${convictionTier} | Rango 24h ${coinVol.toFixed(1)}% | Brecha +${upsideGapPct.toFixed(1)}%]: pasando por Captura Virtual + Seguro Doble ($${amountToUse.toFixed(2)} USDT)...`);
+          await this.registerShadowCapture(sym, cur, amountToUse, sourceDesc, strat, {
             coinRange24hPct: coinVol,
             upsideGapPct,
             convictionTier
           });
-          if (ok) {
-            this.buyWatches.delete(sym);
-            this.saveBuyWatches();
-            return true;
-          }
+          this.buyWatches.delete(sym);
+          this.saveBuyWatches();
+          return true;
         }
       } catch (e: any) {
         console.error(`Error en Trailing Buy ${sym}:`, e.message);
