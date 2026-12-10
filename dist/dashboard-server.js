@@ -89,6 +89,7 @@ export class DashboardServer {
     huntingTelemetry = {};
     usdtFree = null;
     usdtEarn = null;
+    realSpotBalances = [];
     futuresBalance = null;
     futuresAvailable = null;
     pnl = null;
@@ -424,6 +425,12 @@ export class DashboardServer {
         const b = acc.data.balances || [];
         this.usdtFree = parseFloat(b.find((x) => x.asset === "USDT")?.free || "0");
         this.usdtEarn = parseFloat(b.find((x) => x.asset === "LDUSDT")?.free || "0");
+        this.realSpotBalances = b
+            .map((x) => ({
+            asset: String(x.asset || "").toUpperCase(),
+            qty: parseFloat(x.free || "0") + parseFloat(x.locked || "0"),
+        }))
+            .filter((x) => x.qty > 0);
         // Sincronizar Billetera de Futuros USD-M en Binance en tiempo real
         try {
             const apiKey = process.env.BINANCE_API_KEY || "";
@@ -1060,7 +1067,23 @@ export class DashboardServer {
         };
         const spotCash = (this.usdtFree ?? 0) + (this.usdtEarn ?? 0);
         const futCash = !isSim ? realFutBal : 0;
-        const total = positionsValue + spotCash + futCash;
+        let realSpotPortfolioUsdt = 0;
+        if (this.realSpotBalances.length > 0) {
+            for (const bal of this.realSpotBalances) {
+                if (bal.asset === "USDT" || bal.asset === "LDUSDT" || bal.asset === "USDC" || bal.asset === "FDUSD") {
+                    realSpotPortfolioUsdt += bal.qty;
+                }
+                else {
+                    const cleanAsset = bal.asset.startsWith("LD") ? bal.asset.slice(2) : bal.asset;
+                    const pLive = this.prices[`${cleanAsset}USDT`] || 0;
+                    if (pLive > 0)
+                        realSpotPortfolioUsdt += bal.qty * pLive;
+                }
+            }
+        }
+        const total = realSpotPortfolioUsdt > 0
+            ? (realSpotPortfolioUsdt + futCash)
+            : (positionsValue + spotCash + futCash);
         const p = this.pnl;
         // SINCRONIZACIÓN HÍBRIDA: Fusionar trades locales del bot con la auditoría de Binance
         let localLedger = this.cachedDbTrades && this.cachedDbTrades.length > 0 ? this.cachedDbTrades : [];

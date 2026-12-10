@@ -92,6 +92,7 @@ export class DashboardServer {
   private huntingTelemetry: Record<string, any> = {};
   private usdtFree: number | null = null;
   private usdtEarn: number | null = null;
+  private realSpotBalances: Array<{ asset: string; qty: number }> = [];
   private futuresBalance: number | null = null;
   private futuresAvailable: number | null = null;
   private pnl: PnlSummary | null = null;
@@ -412,6 +413,12 @@ export class DashboardServer {
     this.usdtEarn = parseFloat(
       b.find((x: any) => x.asset === "LDUSDT")?.free || "0",
     );
+    this.realSpotBalances = b
+      .map((x: any) => ({
+        asset: String(x.asset || "").toUpperCase(),
+        qty: parseFloat(x.free || "0") + parseFloat(x.locked || "0"),
+      }))
+      .filter((x: any) => x.qty > 0);
 
     // Sincronizar Billetera de Futuros USD-M en Binance en tiempo real
     try {
@@ -1093,7 +1100,21 @@ export class DashboardServer {
 
     const spotCash = (this.usdtFree ?? 0) + (this.usdtEarn ?? 0);
     const futCash = !isSim ? realFutBal : 0;
-    const total = positionsValue + spotCash + futCash;
+    let realSpotPortfolioUsdt = 0;
+    if (this.realSpotBalances.length > 0) {
+      for (const bal of this.realSpotBalances) {
+        if (bal.asset === "USDT" || bal.asset === "LDUSDT" || bal.asset === "USDC" || bal.asset === "FDUSD") {
+          realSpotPortfolioUsdt += bal.qty;
+        } else {
+          const cleanAsset = bal.asset.startsWith("LD") ? bal.asset.slice(2) : bal.asset;
+          const pLive = this.prices[`${cleanAsset}USDT`] || 0;
+          if (pLive > 0) realSpotPortfolioUsdt += bal.qty * pLive;
+        }
+      }
+    }
+    const total = realSpotPortfolioUsdt > 0
+      ? (realSpotPortfolioUsdt + futCash)
+      : (positionsValue + spotCash + futCash);
     const p = this.pnl;
     // SINCRONIZACIÓN HÍBRIDA: Fusionar trades locales del bot con la auditoría de Binance
     let localLedger: any[] = this.cachedDbTrades && this.cachedDbTrades.length > 0 ? this.cachedDbTrades : [];
