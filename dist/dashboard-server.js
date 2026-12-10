@@ -3135,8 +3135,12 @@ export class DashboardServer {
                         const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
                         const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
                         let posArr = [];
-                        if (fs.existsSync(futPosF))
-                            posArr = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
+                        if (fs.existsSync(futPosF)) {
+                            try {
+                                posArr = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
+                            }
+                            catch { }
+                        }
                         const idx = posArr.findIndex((p) => p.id === posId || p.symbol === posId);
                         if (idx === -1) {
                             res.writeHead(404, { "Content-Type": "application/json" });
@@ -3144,16 +3148,19 @@ export class DashboardServer {
                             return;
                         }
                         const pos = posArr[idx];
-                        let curPrice = this.prices[pos.symbol] || 0;
+                        const clientLivePrice = parseFloat(String(data.livePrice || "0")) || 0;
+                        let curPrice = this.prices[pos.symbol] || clientLivePrice || 0;
                         try {
-                            const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/price?symbol=${pos.symbol}`);
+                            const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/price?symbol=${pos.symbol}`, {
+                                signal: AbortSignal.timeout(3500)
+                            });
                             const d = await r.json();
                             if (parseFloat(d.price || "0") > 0)
                                 curPrice = parseFloat(d.price);
                         }
                         catch { }
                         if (curPrice <= 0)
-                            curPrice = pos.entryPrice;
+                            curPrice = clientLivePrice || pos.entryPrice;
                         const pctMove = pos.side === "LONG"
                             ? (curPrice - pos.entryPrice) / pos.entryPrice
                             : (pos.entryPrice - curPrice) / pos.entryPrice;
@@ -3182,13 +3189,21 @@ export class DashboardServer {
                         posArr.splice(idx, 1);
                         fs.writeFileSync(futPosF, JSON.stringify(posArr, null, 2), "utf-8");
                         let st = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10 };
-                        if (fs.existsSync(futStateF))
-                            st = JSON.parse(fs.readFileSync(futStateF, "utf-8"));
+                        if (fs.existsSync(futStateF)) {
+                            try {
+                                st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                            }
+                            catch { }
+                        }
                         st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt || 0) + pos.marginUsdt + netPnl).toFixed(4));
                         fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
                         let tr = [];
-                        if (fs.existsSync(futTradesF))
-                            tr = JSON.parse(fs.readFileSync(futTradesF, "utf-8"));
+                        if (fs.existsSync(futTradesF)) {
+                            try {
+                                tr = JSON.parse(fs.readFileSync(futTradesF, "utf-8"));
+                            }
+                            catch { }
+                        }
                         tr.push(closedTrade);
                         fs.writeFileSync(futTradesF, JSON.stringify(tr, null, 2), "utf-8");
                         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
