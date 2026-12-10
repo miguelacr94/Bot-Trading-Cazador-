@@ -4247,9 +4247,11 @@
   window._scalpLivePrices = window._scalpLivePrices || {};
   window._simClosingIds = window._simClosingIds || new Set();
 
-  async function closeSimulatedPosition(posId, triggerBtn) {
-    if (!posId || window._simClosingIds.has(posId)) return;
-    window._simClosingIds.add(posId);
+  async function closeSimulatedPosition(posId, triggerBtn, posSymbol) {
+    const key = String(posId || posSymbol || "").trim();
+    if (!key || window._simClosingIds.has(key)) return;
+    window._simClosingIds.add(key);
+    if (posSymbol) window._simClosingIds.add(posSymbol);
     const origText = triggerBtn ? triggerBtn.textContent : "";
     if (triggerBtn) {
       triggerBtn.disabled = true;
@@ -4257,16 +4259,19 @@
       triggerBtn.style.opacity = "0.7";
     }
     try {
-      const posObj = (window._latestFutPositions || []).find((p) => p.id === posId || p.symbol === posId);
-      const livePrice = posObj && window._scalpLivePrices ? window._scalpLivePrices[posObj.symbol] : undefined;
+      const posObj = (window._latestFutPositions || []).find((p) => (p.id && p.id === posId) || (posSymbol && p.symbol === posSymbol) || p.symbol === posId);
+      const symToSend = posSymbol || (posObj ? posObj.symbol : undefined);
+      const livePrice = symToSend && window._scalpLivePrices ? window._scalpLivePrices[symToSend] : undefined;
       const res = await fetch("/api/futures/sim-manual-close", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: posId, livePrice })
+        body: JSON.stringify({ id: posId || symToSend, symbol: symToSend, livePrice })
       });
       const d = await res.json().catch(() => ({}));
       if (res.ok && d.success) {
-        window._latestFutPositions = (window._latestFutPositions || []).filter((p) => p.id !== posId && p.symbol !== posId);
+        window._latestFutPositions = (window._latestFutPositions || []).filter(
+          (p) => p.id !== posId && (!symToSend || p.symbol !== symToSend)
+        );
         updateScalpLivePnlBox();
         if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
         const net = Number(d.closedTrade?.netPnlUsdt || 0);
@@ -4274,21 +4279,24 @@
         if (typeof showToast === "function") showToast(`✅ Posición cerrada: ${net >= 0 ? "+" : ""}${net.toFixed(3)} USDT${balStr}`);
         tick();
         setTimeout(() => {
-          window._simClosingIds.delete(posId);
+          window._simClosingIds.delete(key);
+          if (posSymbol) window._simClosingIds.delete(posSymbol);
           refreshScalpChart();
           refreshScalpRadar();
-        }, 350);
+        }, 400);
       } else {
-        window._simClosingIds.delete(posId);
+        window._simClosingIds.delete(key);
+        if (posSymbol) window._simClosingIds.delete(posSymbol);
         if (triggerBtn) {
           triggerBtn.disabled = false;
-          triggerBtn.textContent = origText || "⚡ SALIR VOLUNTARIAMENTE";
+          triggerBtn.textContent = `⚠️ ${d.error || "Reintentar cerrar"}`;
           triggerBtn.style.opacity = "1";
         }
         if (typeof showToast === "function") showToast(`⚠️ ${d.error || "No se pudo cerrar la posición"}`);
       }
     } catch (err) {
-      window._simClosingIds.delete(posId);
+      window._simClosingIds.delete(key);
+      if (posSymbol) window._simClosingIds.delete(posSymbol);
       if (triggerBtn) {
         triggerBtn.disabled = false;
         triggerBtn.textContent = origText || "⚡ SALIR VOLUNTARIAMENTE";
@@ -4297,6 +4305,7 @@
       if (typeof showToast === "function") showToast(`⚠️ Error de red al cerrar posición`);
     }
   }
+  window._closeSimPos = closeSimulatedPosition;
 
   async function refreshScalpLivePrices() {
     const positions = window._latestFutPositions || [];
@@ -4546,7 +4555,9 @@
     const symEl = document.getElementById("scalp-symbol");
     const boxEl = document.getElementById("scalp-live-pnl-content");
     if (!symEl || !boxEl) return;
-    const positions = (window._latestFutPositions || []).filter((p) => !window._simClosingIds.has(p.id));
+    const positions = (window._latestFutPositions || []).filter(
+      (p) => !window._simClosingIds.has(p.id || p.symbol) && !window._simClosingIds.has(p.symbol)
+    );
     if (positions.length === 0) {
       if (boxEl.dataset.posKey !== "empty") {
         boxEl.dataset.posKey = "empty";
@@ -4555,14 +4566,15 @@
       return;
     }
 
-    const posKey = positions.map((p) => p.id).join("|");
+    const posKey = positions.map((p) => p.id || p.symbol).join("|");
     const needsRebuild = boxEl.dataset.posKey !== posKey;
     if (needsRebuild) {
       boxEl.dataset.posKey = posKey;
       boxEl.innerHTML = positions.map((pos) => {
+        const pid = pos.id || pos.symbol;
         const sideColor = pos.side === "LONG" ? "#34d399" : "#f87171";
         return `
-          <div class="scalp-live-card" data-pos-id="${pos.id}" style="border:1px solid rgba(148,163,184,0.4); background:rgba(15,23,42,0.5); border-radius:8px; padding:8px; margin-bottom:6px;">
+          <div class="scalp-live-card" data-pos-id="${pid}" style="border:1px solid rgba(148,163,184,0.4); background:rgba(15,23,42,0.5); border-radius:8px; padding:8px; margin-bottom:6px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
               <span><b>${pos.symbol}</b> <b style="color:${sideColor};">${pos.side} ${pos.leverage}x</b> ($${pos.marginUsdt.toFixed(2)})</span>
               <b class="slp-net" style="font-size:15px;">$0.000 USDT</b>
@@ -4577,15 +4589,23 @@
               <span style="color:#f87171;">SL: $${pos.stopLossPrice.toFixed(4)}</span>
               <span style="color:#34d399;">TP: $${pos.trailingTriggerPrice.toFixed(4)}</span>
             </div>
-            <button type="button" class="btn-fut-sim-close" data-id="${pos.id}" style="width:100%; background:#ef4444; color:#fff; border:none; padding:7px; border-radius:6px; font-size:11.5px; font-weight:800; cursor:pointer;">⚡ SALIR VOLUNTARIAMENTE</button>
+            <button type="button" class="btn-fut-sim-close" data-id="${pid}" data-symbol="${pos.symbol}" style="width:100%; background:#ef4444; color:#fff; border:none; padding:7px; border-radius:6px; font-size:11.5px; font-weight:800; cursor:pointer;">⚡ SALIR VOLUNTARIAMENTE</button>
           </div>
         `;
       }).join("");
+      boxEl.querySelectorAll(".btn-fut-sim-close").forEach((btn) => {
+        btn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeSimulatedPosition(btn.dataset.id, btn, btn.dataset.symbol);
+        });
+      });
     }
 
     const tickTime = new Date().toLocaleTimeString();
     positions.forEach((pos) => {
-      const card = boxEl.querySelector(`.scalp-live-card[data-pos-id="${CSS.escape(pos.id)}"]`);
+      const pid = pos.id || pos.symbol;
+      const card = Array.from(boxEl.querySelectorAll(".scalp-live-card")).find((el) => el.dataset.posId === pid);
       if (!card) return;
       const liveTickerP = window._scalpLivePrices && window._scalpLivePrices[pos.symbol];
       const chartP = lastScalpChartData && lastScalpChartData.symbol === pos.symbol ? lastScalpChartData.curPrice : 0;
@@ -4871,8 +4891,9 @@
       e.preventDefault();
       e.stopPropagation();
       const id = closeBtn.dataset.id;
-      if (!id) return;
-      closeSimulatedPosition(id, closeBtn);
+      const sym = closeBtn.dataset.symbol;
+      if (!id && !sym) return;
+      closeSimulatedPosition(id, closeBtn, sym);
     });
 
     refreshScalpChart();

@@ -3131,6 +3131,7 @@ export class DashboardServer {
                     try {
                         const data = JSON.parse(body || "{}");
                         const posId = String(data.id || "").trim();
+                        const posSym = String(data.symbol || "").trim().toUpperCase();
                         const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
                         const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
                         const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
@@ -3141,7 +3142,8 @@ export class DashboardServer {
                             }
                             catch { }
                         }
-                        const idx = posArr.findIndex((p) => p.id === posId || p.symbol === posId);
+                        const idx = posArr.findIndex((p) => (posId && (p.id === posId || p.symbol === posId)) ||
+                            (posSym && p.symbol === posSym));
                         if (idx === -1) {
                             res.writeHead(404, { "Content-Type": "application/json" });
                             res.end(JSON.stringify({ success: false, error: "Posición no encontrada." }));
