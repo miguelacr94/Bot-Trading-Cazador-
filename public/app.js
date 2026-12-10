@@ -4239,9 +4239,49 @@
 
   // ---------- SALA DE ENTRENAMIENTO SCALPING MANUAL + GRÁFICO EN VIVO ----------
   let scalpChartTimer = null;
+  let scalpLiveTickerTimer = null;
   let lastScalpChartData = null;
   let lastTutorNotifiedSig = "";
   let ignoredTutorSignalKey = "";
+  window._scalpLivePrices = window._scalpLivePrices || {};
+
+  async function refreshScalpLivePrices() {
+    const positions = window._latestFutPositions || [];
+    const symEl = document.getElementById("scalp-symbol");
+    const symSet = new Set(positions.map((p) => p.symbol));
+    if (symEl && symEl.value) symSet.add(symEl.value);
+    const syms = Array.from(symSet);
+    if (syms.length === 0) return;
+    try {
+      const q = encodeURIComponent(JSON.stringify(syms));
+      let arr = null;
+      try {
+        const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/price?symbols=${q}`);
+        if (r.ok) arr = await r.json();
+      } catch {}
+      if (!Array.isArray(arr)) {
+        const r2 = await fetch(`https://api.binance.com/api/v3/ticker/price?symbols=${q}`);
+        if (r2.ok) arr = await r2.json();
+      }
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          const p = parseFloat(item.price || "0");
+          if (item.symbol && p > 0) {
+            window._scalpLivePrices[item.symbol] = p;
+          }
+        }
+        const curSym = symEl ? symEl.value : "";
+        if (curSym && window._scalpLivePrices[curSym]) {
+          const pEl = document.getElementById("scalp-live-price");
+          const lp = window._scalpLivePrices[curSym];
+          if (pEl) pEl.textContent = "$" + lp.toFixed(lp < 1 ? 4 : 2);
+        }
+        if (positions.length > 0) {
+          updateScalpLivePnlBox();
+        }
+      }
+    } catch {}
+  }
 
   function playTutorBeep(isExit) {
     try {
@@ -4439,7 +4479,9 @@
       return;
     }
     boxEl.innerHTML = positions.map((pos) => {
-      const curP = pos.curPrice || (lastScalpChartData && lastScalpChartData.symbol === pos.symbol ? lastScalpChartData.curPrice : pos.entryPrice);
+      const liveTickerP = window._scalpLivePrices && window._scalpLivePrices[pos.symbol];
+      const chartP = lastScalpChartData && lastScalpChartData.symbol === pos.symbol ? lastScalpChartData.curPrice : 0;
+      const curP = liveTickerP || chartP || pos.curPrice || pos.entryPrice;
       const pctMove = pos.side === "LONG"
         ? (curP - pos.entryPrice) / pos.entryPrice
         : (pos.entryPrice - curP) / pos.entryPrice;
@@ -4452,8 +4494,9 @@
       const sign = isWin ? "+" : "";
       const pSign = priceMovePct >= 0 ? "+" : "";
       const sideColor = pos.side === "LONG" ? "#34d399" : "#f87171";
+      const tickTime = new Date().toLocaleTimeString();
       return `
-        <div style="border:1px solid ${isWin ? "rgba(16,185,129,0.45)" : "rgba(239,68,68,0.45)"}; background:${isWin ? "rgba(16,185,129,0.08)" : "rgba(239,68,68,0.08)"}; border-radius:8px; padding:8px; margin-bottom:6px;">
+        <div style="border:1px solid ${isWin ? "rgba(16,185,129,0.5)" : "rgba(239,68,68,0.5)"}; background:${isWin ? "rgba(16,185,129,0.10)" : "rgba(239,68,68,0.10)"}; border-radius:8px; padding:8px; margin-bottom:6px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
             <span><b>${pos.symbol}</b> <b style="color:${sideColor};">${pos.side} ${pos.leverage}x</b> ($${pos.marginUsdt.toFixed(2)})</span>
             <b style="font-size:15px; color:${color};">${sign}$${liveNet.toFixed(3)} USDT</b>
@@ -4464,7 +4507,7 @@
           </div>
           <div style="font-size:10.5px; color:#94a3b8; display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:7px;">
             <span>Ent: <b>$${pos.entryPrice.toFixed(4)}</b></span>
-            <span>Vivo: <b>$${curP.toFixed(4)}</b></span>
+            <span>Vivo: <b style="color:#f8fafc;">$${curP.toFixed(4)}</b> <span style="font-size:9px; color:#64748b;">(${tickTime})</span></span>
             <span style="color:#f87171;">SL: $${pos.stopLossPrice.toFixed(4)}</span>
             <span style="color:#34d399;">TP: $${pos.trailingTriggerPrice.toFixed(4)}</span>
           </div>
@@ -4738,6 +4781,7 @@
 
     refreshScalpChart();
     refreshScalpRadar();
+    refreshScalpLivePrices();
     if (!scalpChartTimer) {
       scalpChartTimer = setInterval(() => {
         const tabFut = document.getElementById("tab-futures");
@@ -4746,6 +4790,14 @@
           refreshScalpRadar();
         }
       }, 3000);
+    }
+    if (!scalpLiveTickerTimer) {
+      scalpLiveTickerTimer = setInterval(() => {
+        const tabFut = document.getElementById("tab-futures");
+        if (tabFut && tabFut.classList.contains("active")) {
+          refreshScalpLivePrices();
+        }
+      }, 1500);
     }
   }
 
