@@ -4391,9 +4391,37 @@
       const res = await fetch("/api/futures/scalp-radar");
       if (!res.ok) return;
       const d = await res.json();
-      const bal = Number(d.virtualBalanceUsdt || 100).toFixed(2);
+      const bal = Number(d.virtualBalanceUsdt ?? 10).toFixed(2);
+      const autoBtn = document.getElementById("scalp-btn-auto-entry");
+      if (autoBtn && typeof d.autoEntryManualExit === "boolean") {
+        const on = d.autoEntryManualExit;
+        autoBtn.dataset.enabled = on ? "1" : "0";
+        autoBtn.textContent = on ? "🤖 Auto-Entradas: ON (Tú Sales)" : "🤖 Auto-Entradas: OFF";
+        autoBtn.style.background = on ? "linear-gradient(135deg,#10b981,#059669)" : "rgba(148,163,184,0.15)";
+        autoBtn.style.borderColor = on ? "#34d399" : "rgba(148,163,184,0.4)";
+        autoBtn.style.color = on ? "#fff" : "#cbd5e1";
+      }
+      if (d.autoEntered) {
+        const ae = d.autoEntered;
+        playTutorBeep(false);
+        if (typeof showToast === "function") {
+          showToast(`🤖 ¡Auto-Entrada! ${ae.symbol} ${ae.side} ${ae.leverage}x @ $${Number(ae.entryPrice).toFixed(4)} — ¡Ahora TÚ decides cuándo salir!`);
+        }
+        const symSel = document.getElementById("scalp-symbol");
+        if (symSel) {
+          if (!Array.from(symSel.options).some((o) => o.value === ae.symbol)) {
+            const opt = document.createElement("option");
+            opt.value = ae.symbol;
+            opt.textContent = ae.symbol;
+            symSel.appendChild(opt);
+          }
+          symSel.value = ae.symbol;
+          refreshScalpChart();
+        }
+        tick();
+      }
       if (Array.isArray(d.openPositions)) {
-        window._latestFutPositions = d.openPositions.filter((p) => !window._simClosingIds.has(p.id));
+        window._latestFutPositions = d.openPositions.filter((p) => !window._simClosingIds.has(p.id || p.symbol));
         updateScalpLivePnlBox();
         if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
       }
@@ -4880,6 +4908,42 @@
 
     if (btnLong) btnLong.addEventListener("click", () => openManualOrder("LONG"));
     if (btnShort) btnShort.addEventListener("click", () => openManualOrder("SHORT"));
+
+    const btnAutoEntry = document.getElementById("scalp-btn-auto-entry");
+    if (btnAutoEntry) {
+      btnAutoEntry.addEventListener("click", async () => {
+        const nextOn = btnAutoEntry.dataset.enabled !== "1";
+        btnAutoEntry.disabled = true;
+        try {
+          const marginUsdt = parseFloat(document.getElementById("scalp-margin")?.value || "2.5");
+          const leverage = parseInt(document.getElementById("scalp-lev")?.value || "5", 10);
+          const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.6");
+          const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "1.2");
+          const res = await fetch("/api/futures/sim-auto-entry", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ enabled: nextOn, marginUsdt, leverage, slPct, tpPct })
+          });
+          const d = await res.json();
+          if (res.ok && d.success) {
+            const on = !!d.autoEntryManualExit;
+            btnAutoEntry.dataset.enabled = on ? "1" : "0";
+            btnAutoEntry.textContent = on ? "🤖 Auto-Entradas: ON (Tú Sales)" : "🤖 Auto-Entradas: OFF";
+            btnAutoEntry.style.background = on ? "linear-gradient(135deg,#10b981,#059669)" : "rgba(148,163,184,0.15)";
+            btnAutoEntry.style.borderColor = on ? "#34d399" : "rgba(148,163,184,0.4)";
+            btnAutoEntry.style.color = on ? "#fff" : "#cbd5e1";
+            if (typeof showToast === "function") {
+              showToast(on
+                ? `🤖 Auto-Entradas ACTIVAS (${leverage}x | $${marginUsdt} | Máx 2 trades, 1 por moneda). El bot entra y TÚ decides cuándo salir.`
+                : "⏸️ Auto-Entradas desactivadas (modo 100% manual).");
+            }
+            refreshScalpRadar();
+          }
+        } catch {} finally {
+          btnAutoEntry.disabled = false;
+        }
+      });
+    }
 
     const btnReset10 = document.getElementById("scalp-btn-reset-10");
     if (btnReset10) {

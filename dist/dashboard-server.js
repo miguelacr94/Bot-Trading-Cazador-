@@ -104,6 +104,7 @@ export class DashboardServer {
     cachedDisabledBuySymbols = [];
     cachedShadowCaptures = {};
     cachedHotFuturesCoins = { ts: 0, list: [] };
+    lastAutoEntryBySymbol = {};
     cachedWatchlistSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "PEPEUSDT", "DOGEUSDT"];
     cachedPositions = [];
     constructor(port = PORT) {
@@ -2682,7 +2683,8 @@ export class DashboardServer {
                                     if (pos.symbol === sym && pos.status === "OPEN") {
                                         const hitSl = pos.side === "LONG" ? curPrice <= pos.stopLossPrice : curPrice >= pos.stopLossPrice;
                                         const tpPrice = pos.trailingTriggerPrice || 0;
-                                        const hitTp = tpPrice > 0 && (pos.side === "LONG" ? curPrice >= tpPrice : curPrice <= tpPrice);
+                                        // Si es Auto-Entrada con Salida Manual, NO cerrar automáticamente en TP (el usuario decide cuándo cobrar)
+                                        const hitTp = !pos.manualExitOnly && tpPrice > 0 && (pos.side === "LONG" ? curPrice >= tpPrice : curPrice <= tpPrice);
                                         if (hitSl || hitTp) {
                                             const pctMove = pos.side === "LONG"
                                                 ? (curPrice - pos.entryPrice) / pos.entryPrice
@@ -3030,13 +3032,80 @@ export class DashboardServer {
                         }
                         signals.sort((a, b) => b.score - a.score);
                         const bestSignal = signals.length > 0 ? signals[0] : null;
+                        // 3. MODO SEMI-AUTOMÁTICO (100% SIMULADOR): Bot entra automáticamente, Usuario decide cuándo salir
+                        let autoEntered = null;
+                        const autoEntryEnabled = !!st.autoEntryManualExit && st.isSimulated !== false;
+                        const maxSemiAutoPositions = 2;
+                        if (autoEntryEnabled && bestSignal && openPositions.length < maxSemiAutoPositions && !openSet.has(bestSignal.symbol)) {
+                            const nowMs = Date.now();
+                            const lastSymTs = this.lastAutoEntryBySymbol[bestSignal.symbol] || 0;
+                            const cooldownOk = nowMs - lastSymTs >= 90_000;
+                            const marginUsdt = Math.max(1, Math.min(500, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5));
+                            const leverage = Math.max(1, Math.min(20, parseInt(String(st.autoEntryLeverage || st.defaultLeverage || 5), 10) || 5));
+                            const slPct = Math.max(0.3, Math.min(5, parseFloat(String(st.autoEntrySlPct || 0.6)) || 0.6));
+                            const tpPct = Math.max(0.5, Math.min(15, parseFloat(String(st.autoEntryTpPct || 1.2)) || 1.2));
+                            const notional = marginUsdt * leverage;
+                            const openFee = notional * 0.0005;
+                            if (cooldownOk && (st.virtualBalanceUsdt ?? 0) >= marginUsdt + openFee && bestSignal.curPrice > 0) {
+                                const entryP = bestSignal.curPrice;
+                                const stopLossPrice = bestSignal.side === "LONG" ? entryP * (1 - slPct / 100) : entryP * (1 + slPct / 100);
+                                const tpPrice = bestSignal.side === "LONG" ? entryP * (1 + tpPct / 100) : entryP * (1 - tpPct / 100);
+                                const newPos = {
+                                    id: `sim_auto_${bestSignal.symbol}_${nowMs}`,
+                                    symbol: bestSignal.symbol,
+                                    side: bestSignal.side,
+                                    entryPrice: entryP,
+                                    marginUsdt,
+                                    leverage,
+                                    notionalUsdt: notional,
+                                    openFeeUsdt: Number(openFee.toFixed(4)),
+                                    contracts: notional / entryP,
+                                    stopLossPrice,
+                                    stopLossPct: slPct,
+                                    trailingTriggerPrice: tpPrice,
+                                    trailingTriggerPct: tpPct,
+                                    trailingCallbackPct: 0.25,
+                                    trailingActive: false,
+                                    peakPrice: entryP,
+                                    trailingStopPrice: null,
+                                    openTime: nowMs,
+                                    status: "OPEN",
+                                    manualExitOnly: true,
+                                    rationale: `🤖 Auto-Entrada (${leverage}x | Salida Manual | SL -${slPct}%)`
+                                };
+                                openPositions.push(newPos);
+                                st.isSimulated = true;
+                                st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 10) - marginUsdt - openFee).toFixed(4));
+                                fs.writeFileSync(futPosF, JSON.stringify(openPositions, null, 2), "utf-8");
+                                fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
+                                this.lastAutoEntryBySymbol[bestSignal.symbol] = nowMs;
+                                liveOpenPositions.push({
+                                    ...newPos,
+                                    curPrice: entryP,
+                                    priceMovePct: 0,
+                                    floatingPnlUsdt: Number((-openFee * 2).toFixed(4)),
+                                    floatingRoePct: Number((((-openFee * 2) / marginUsdt) * 100).toFixed(2))
+                                });
+                                autoEntered = {
+                                    id: newPos.id,
+                                    symbol: newPos.symbol,
+                                    side: newPos.side,
+                                    entryPrice: entryP,
+                                    leverage,
+                                    marginUsdt,
+                                    reason: bestSignal.reason
+                                };
+                            }
+                        }
                         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
                         res.end(JSON.stringify({
                             scannedCount: scanSet.length,
                             virtualBalanceUsdt: st.virtualBalanceUsdt ?? 10,
+                            autoEntryManualExit: autoEntryEnabled,
+                            autoEntered,
                             openPositions: liveOpenPositions,
                             hotCoins,
-                            signal: bestSignal,
+                            signal: autoEntered ? null : bestSignal,
                             exitAdvice
                         }));
                     }
@@ -3242,23 +3311,67 @@ export class DashboardServer {
                 });
                 return;
             }
+            if (parsedUrl.pathname === "/api/futures/sim-auto-entry" &&
+                req.method === "POST") {
+                let body = "";
+                req.on("data", (chunk) => (body += chunk));
+                req.on("end", () => {
+                    try {
+                        const data = JSON.parse(body || "{}");
+                        const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
+                        let st = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10, maxActivePositions: 3, defaultMarginPerTrade: 2.5, defaultLeverage: 5, stopLossPct: 0.6, trailingTriggerPct: 1.2, trailingCallbackPct: 0.25, lastScanTime: Date.now() };
+                        if (fs.existsSync(futStateF)) {
+                            try {
+                                st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                            }
+                            catch { }
+                        }
+                        st.isSimulated = true;
+                        st.autoEntryManualExit = data.enabled !== undefined ? !!data.enabled : !st.autoEntryManualExit;
+                        if (data.marginUsdt)
+                            st.autoEntryMarginUsdt = Math.max(1, Math.min(500, parseFloat(data.marginUsdt) || 2.5));
+                        if (data.leverage)
+                            st.autoEntryLeverage = Math.max(1, Math.min(20, parseInt(data.leverage, 10) || 5));
+                        if (data.slPct)
+                            st.autoEntrySlPct = Math.max(0.3, Math.min(5, parseFloat(data.slPct) || 0.6));
+                        if (data.tpPct)
+                            st.autoEntryTpPct = Math.max(0.5, Math.min(15, parseFloat(data.tpPct) || 1.2));
+                        fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
+                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        res.end(JSON.stringify({ success: true, autoEntryManualExit: st.autoEntryManualExit, state: st }));
+                    }
+                    catch (e) {
+                        res.writeHead(400, { "Content-Type": "application/json" });
+                        res.end(JSON.stringify({ success: false, error: e.message }));
+                    }
+                });
+                return;
+            }
             if (parsedUrl.pathname === "/api/futures/sim-reset-10" &&
                 req.method === "POST") {
                 try {
                     const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
                     const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
                     const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
+                    let prevAutoEntry = false;
+                    if (fs.existsSync(futStateF)) {
+                        try {
+                            prevAutoEntry = !!JSON.parse(fs.readFileSync(futStateF, "utf-8")).autoEntryManualExit;
+                        }
+                        catch { }
+                    }
                     const cleanState = {
                         isSimulated: true,
                         enabled: false,
+                        autoEntryManualExit: prevAutoEntry,
                         virtualBalanceUsdt: 10,
                         startingBalanceUsdt: 10,
                         maxActivePositions: 3,
                         defaultMarginPerTrade: 2.5,
                         defaultLeverage: 5,
                         leverageMode: "fixed_5",
-                        stopLossPct: 0.5,
-                        trailingTriggerPct: 1.0,
+                        stopLossPct: 0.6,
+                        trailingTriggerPct: 1.2,
                         trailingCallbackPct: 0.25,
                         lastScanTime: Date.now()
                     };
