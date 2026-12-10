@@ -2971,6 +2971,15 @@ export class TrailingMasterBot {
     meta?: { coinRange24hPct?: number; upsideGapPct?: number; convictionTier?: "ESTANDAR" | "IMPULSO" | "ALTA_VOLATILIDAD" | "MAXIMA_BRECHA"; customMinGainPct?: number }
   ): Promise<void> {
     if (this.isBuyDisabledForSymbol(symbol)) return;
+    // 🚫 Filtro Anti-Trampa Post-Venta (3 horas): no volver a capturar en el mismo techo donde acabamos de vender
+    const recentSold = this.recentlySoldSymbols.get(symbol);
+    if (recentSold && (Date.now() - recentSold.time) < 3 * 3600 * 1000) {
+      const refPrice = recentSold.sellPrice || 0;
+      if (refPrice > 0 && capturePrice > refPrice * 0.982) {
+        console.log(`🚫 [ANTI-TRAMPA 3H: ${symbol}] Recién vendida en $${fmtPrice(refPrice)}; captura en $${fmtPrice(capturePrice)} aún no cae -1.8%. Omitida.`);
+        return;
+      }
+    }
     if (!this.controls.strategySettings) this.controls.strategySettings = {};
     if (!this.controls.strategySettings.shadowCaptures || typeof this.controls.strategySettings.shadowCaptures !== "object") {
       this.controls.strategySettings.shadowCaptures = {};
