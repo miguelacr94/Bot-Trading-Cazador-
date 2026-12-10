@@ -3043,16 +3043,18 @@
         <div id="coin-buy-toggles-list" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
       </div>
 
-      <!-- 📸 CAPTURAS VIRTUALES ACTIVAS (SEGURO DOBLE DINÁMICO) -->
-      <div id="shadow-captures-box" style="display:none; margin-bottom:16px; background:linear-gradient(135deg, rgba(30,27,75,0.92), rgba(15,23,42,0.92)); border:1px solid rgba(139,92,246,0.4); border-radius:12px; padding:12px 16px;">
+      <!-- 📸 CAPTURAS VIRTUALES ACTIVAS (SEGURO DOBLE DINÁMICO) — SIEMPRE VISIBLE -->
+      <div id="shadow-captures-box" style="display:block; margin-bottom:16px; background:linear-gradient(135deg, rgba(30,27,75,0.92), rgba(15,23,42,0.92)); border:1px solid rgba(139,92,246,0.45); border-radius:12px; padding:12px 16px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
           <div>
-            <strong style="color:#e9d5ff; font-size:13px;">📸 Capturas Virtuales Activas (Esperando Seguro Doble Dinámico)</strong>
-            <span style="display:block; font-size:11px; color:#c4b5fd; margin-top:2px;">$0 gastados aún — el bot espera la caída dinámica y doble confirmación de rebote antes de comprar real.</span>
+            <strong style="color:#e9d5ff; font-size:13px;">📸 Protocolo Captura Virtual + Seguro Doble Dinámico</strong>
+            <span style="display:block; font-size:11px; color:#c4b5fd; margin-top:2px;">$0 gastados hasta confirmar caída dinámica (ATR/rango) + rebote real + 2 velas 5m verdes + CVD comprador.</span>
           </div>
-          <span id="shadow-captures-count" style="font-size:11px; font-weight:700; color:#ddd6fe; background:rgba(139,92,246,0.22); padding:3px 9px; border-radius:6px;">0 en vigilancia</span>
+          <span id="shadow-captures-count" style="font-size:11px; font-weight:700; color:#34d399; background:rgba(16,185,129,0.18); border:1px solid rgba(16,185,129,0.35); padding:3px 9px; border-radius:6px;">🟢 ACTIVO · Escaneando</span>
         </div>
-        <div id="shadow-captures-list" style="display:flex; flex-wrap:wrap; gap:10px;"></div>
+        <div id="shadow-captures-list" style="display:flex; flex-wrap:wrap; gap:10px;">
+          <div style="font-size:0.76rem; color:#94a3b8;">Escaneando mercado en vivo... Cuando una moneda dé señal de entrada aparecerá aquí en Captura Virtual antes de comprar.</div>
+        </div>
       </div>
 
       <!-- 📉 MONITOR DE CAÍDA VS. CIERRE DEL VIERNES (BENCHMARK FIN DE SEMANA) -->

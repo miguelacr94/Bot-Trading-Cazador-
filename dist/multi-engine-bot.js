@@ -2484,8 +2484,40 @@ export class TrailingMasterBot {
                 }
                 catch { }
             }
-            if (candidates.length === 0)
+            // 📸 CAPTURA DE PISOS EN CORRECCIONES LEVES/MODERADAS (incluso en Martes/Jueves, porque pasa por Seguro Doble Dinámico):
+            // Si el mercado está retrocediendo hoy (Fib24h <= 34% y caída 24h <= -1.2%), registra Captura Virtual para cazar el piso real con Seguro Doble.
+            if (candidates.length === 0) {
+                const dipCandidates = [];
+                for (const sym of this.watchlist) {
+                    if (activeSymbols.has(sym) || this.isBuyDisabledForSymbol(sym))
+                        continue;
+                    try {
+                        const t24 = await this.client.ticker24hr(sym);
+                        const curPrice = parseFloat(t24.data.lastPrice || "0");
+                        const hi = parseFloat(t24.data.highPrice || "0");
+                        const lo = parseFloat(t24.data.lowPrice || "0");
+                        const chg24h = parseFloat(t24.data.priceChangePercent || "0");
+                        if (curPrice <= 0 || hi <= lo)
+                            continue;
+                        if (btcChg24h >= 1.5 && chg24h <= -2.0)
+                            continue; // Fuerza Relativa vs BTC
+                        const fib24h = ((curPrice - lo) / (hi - lo)) * 100;
+                        if (fib24h <= 34 && chg24h <= -1.2) {
+                            dipCandidates.push({ sym, curPrice, chg24h, fib24h, score: (40 - fib24h) + Math.abs(chg24h) * 3 });
+                        }
+                    }
+                    catch { }
+                }
+                if (dipCandidates.length > 0) {
+                    dipCandidates.sort((a, b) => b.score - a.score);
+                    const bestDip = dipCandidates[0];
+                    const lotUsdt = Math.min(40, Math.max(this.minUsdtToTrade, Math.floor(availableUsdt * 0.85 * 100) / 100));
+                    this.lastUptrendPullbackTime = now;
+                    await this.registerShadowCapture(bestDip.sym, bestDip.curPrice, lotUsdt, `📉 Captura de Piso (Zona ${bestDip.fib24h.toFixed(0)}% | 24h ${bestDip.chg24h.toFixed(1)}%)`, "trailing_rebound");
+                    return true;
+                }
                 return false;
+            }
             candidates.sort((a, b) => b.score - a.score);
             const best = candidates[0];
             const lotUsdt = Math.min(40, Math.max(this.minUsdtToTrade, Math.floor(availableUsdt * 0.85 * 100) / 100));
@@ -4189,22 +4221,27 @@ export class TrailingMasterBot {
             const isMemeCoin = this.memeWatchlist.includes(symbol) || symbol.includes("PEPE") || symbol.includes("DOGE") || symbol.includes("BONK");
             const isMajorCoin = symbol === "BTCUSDT" || symbol === "ETHUSDT" || symbol === "BNBUSDT";
             const defaultContainmentSL = meta?.containmentStopLossPct || (isMemeCoin ? 7.5 : (isMajorCoin ? 5.5 : 6.5));
+            // Blindaje de saldo: si ya existía una posición abierta en este símbolo, acumular cantidad y costo ponderado (JAMÁS sobrescribir y perder tokens)
+            const prevPos = this.activeTrailingPositions.get(symbol);
+            const mergedQty = prevPos ? (prevPos.qty + qty) : qty;
+            const mergedInvested = prevPos ? (prevPos.investedUsdt + spent) : spent;
+            const mergedBuyPrice = mergedQty > 0 ? (mergedInvested / mergedQty) : buyPrice;
             // Registrar posición para Trailing Take Profit (las nuevas operaciones nacen con Contención Stop-Loss activa)
             this.activeTrailingPositions.set(symbol, {
                 symbol,
-                buyPrice,
-                qty,
-                investedUsdt: spent,
-                highestPrice: buyPrice,
+                buyPrice: mergedBuyPrice,
+                qty: mergedQty,
+                investedUsdt: mergedInvested,
+                highestPrice: Math.max(mergedBuyPrice, prevPos?.highestPrice || buyPrice),
                 activated: false,
                 buyTime: Date.now(),
                 strategy,
                 coinRange24hPct: meta?.coinRange24hPct,
                 upsideGapPct: meta?.upsideGapPct,
                 convictionTier: meta?.convictionTier,
-                customMinGainPct: meta?.customMinGainPct || (strategy === "cazador_weekend" ? 1.50 : undefined),
-                customCallbackPct: meta?.customCallbackPct,
-                containmentStopLossPct: defaultContainmentSL
+                customMinGainPct: meta?.customMinGainPct || prevPos?.customMinGainPct || (strategy === "cazador_weekend" ? 1.50 : undefined),
+                customCallbackPct: meta?.customCallbackPct || prevPos?.customCallbackPct,
+                containmentStopLossPct: prevPos ? prevPos.containmentStopLossPct : defaultContainmentSL
             });
             this.saveTrailingPositions();
             if (!this.controls.strategySettings)

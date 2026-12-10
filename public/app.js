@@ -960,13 +960,20 @@
     const listEl = $("shadow-captures-list");
     const countEl = $("shadow-captures-count");
     if (!box || !listEl) return;
+    box.style.display = "block";
     const caps = Array.isArray(d.shadowCaptures) ? d.shadowCaptures : [];
     if (caps.length === 0) {
-      box.style.display = "none";
+      if (countEl) {
+        countEl.textContent = "🟢 ACTIVO · Escaneando (0 en espera)";
+        countEl.style.color = "#34d399";
+      }
+      listEl.innerHTML = `<div style="font-size:0.76rem; color:#94a3b8;">🛡️ Seguro Doble Dinámico activo y vigilando tu watchlist. Apenas una moneda dé señal, aparecerá aquí con su precio de captura, caída requerida y progreso del doble seguro.</div>`;
       return;
     }
-    box.style.display = "block";
-    if (countEl) countEl.textContent = `${caps.length} en vigilancia`;
+    if (countEl) {
+      countEl.textContent = `📸 ${caps.length} en Captura Virtual`;
+      countEl.style.color = "#ddd6fe";
+    }
     listEl.innerHTML = caps.map((c) => {
       const shortSym = (c.symbol || "").replace("USDT", "");
       const capP = Number(c.capturePrice || 0);
