@@ -1075,10 +1075,14 @@ export class DashboardServer {
     const futWinRate = rawFutTrades.length > 0 ? ((futWins / rawFutTrades.length) * 100).toFixed(1) : "0.0";
     const futRealizedPnl = rawFutTrades.reduce((acc: number, t: any) => acc + (t.netPnlUsdt || 0), 0);
     const futFloatingPnl = enrichedFutPositions.reduce((acc: number, p: any) => acc + (p.floatingPnlUsdt || 0), 0);
+    const futLockedMargin = enrichedFutPositions.reduce((acc: number, p: any) => acc + (p.marginUsdt || 0), 0);
 
     const isSim = futuresState.isSimulated !== false;
     const realFutBal = this.futuresBalance !== null ? this.futuresBalance : (futuresState.virtualBalanceUsdt || 14.57);
-    const displayedBalance = isSim ? (futuresState.virtualBalanceUsdt || 10) : realFutBal;
+    const displayedBalance = isSim ? (futuresState.virtualBalanceUsdt ?? 10) : realFutBal;
+    const totalEquityUsdt = isSim
+      ? Number((displayedBalance + futLockedMargin + futFloatingPnl).toFixed(4))
+      : realFutBal;
 
     const futuresTelemetry = {
       state: futuresState,
@@ -1091,6 +1095,8 @@ export class DashboardServer {
       stats: {
         startingBalanceUsdt: isSim ? futuresState.startingBalanceUsdt : 14.57,
         virtualBalanceUsdt: displayedBalance,
+        lockedMarginUsdt: Number(futLockedMargin.toFixed(4)),
+        totalEquityUsdt,
         realizedPnlUsdt: futRealizedPnl,
         floatingPnlUsdt: futFloatingPnl,
         wins: futWins,
@@ -2784,8 +2790,10 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
                         ? (curPrice - pos.entryPrice) / pos.entryPrice
                         : (pos.entryPrice - curPrice) / pos.entryPrice;
                       const grossPnl = pos.notionalUsdt * pctMove;
+                      const openFee = pos.openFeeUsdt !== undefined ? pos.openFeeUsdt : pos.notionalUsdt * 0.0005;
                       const exitFee = pos.notionalUsdt * 0.0005;
-                      const netPnl = grossPnl - exitFee;
+                      const netPnl = grossPnl - openFee - exitFee;
+                      const creditBack = pos.marginUsdt + grossPnl - exitFee;
                       const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
                       newlyClosed.push({
                         id: pos.id,
@@ -2801,9 +2809,10 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
                         durationMin: Math.max(1, Math.round((Date.now() - pos.openTime) / 60000)),
                         exitReason: hitTp ? "TRAILING_TP" : "STOP_LOSS",
                         grossPnlUsdt: Number(grossPnl.toFixed(4)),
-                        feesUsdt: Number((exitFee * 2).toFixed(4)),
+                        feesUsdt: Number((openFee + exitFee).toFixed(4)),
                         netPnlUsdt: Number(netPnl.toFixed(4)),
-                        roePct: Number(roePct.toFixed(2))
+                        roePct: Number(roePct.toFixed(2)),
+                        _creditBack: creditBack
                       });
                       continue;
                     }
@@ -2815,7 +2824,8 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
                   let st: any = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10 };
                   if (fs.existsSync(futStateF)) st = JSON.parse(fs.readFileSync(futStateF, "utf-8"));
                   for (const c of newlyClosed) {
-                    st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt || 10) + c.marginUsdt + c.netPnlUsdt).toFixed(4));
+                    st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 10) + (c._creditBack ?? (c.marginUsdt + c.netPnlUsdt))).toFixed(4));
+                    delete c._creditBack;
                   }
                   fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
                   let tr: any[] = [];
@@ -2971,7 +2981,9 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
                 : (pos.entryPrice - curP) / pos.entryPrice;
               const priceMovePct = pctMove * 100;
               const gross = pos.notionalUsdt * pctMove;
-              const net = gross - pos.notionalUsdt * 0.0005;
+              const openFee = pos.openFeeUsdt !== undefined ? pos.openFeeUsdt : pos.notionalUsdt * 0.0005;
+              const exitFee = pos.notionalUsdt * 0.0005;
+              const net = gross - openFee - exitFee;
               const roe = pos.marginUsdt > 0 ? (net / pos.marginUsdt) * 100 : 0;
               const openMin = Math.max(0, Math.round((Date.now() - pos.openTime) / 60000));
 
@@ -3175,7 +3187,7 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
             if (curPrice <= 0) throw new Error("No se pudo obtener precio en vivo.");
 
             const notional = marginUsdt * leverage;
-            const openFee = notional * 0.0004;
+            const openFee = notional * 0.0005;
             const stopLossPrice = side === "LONG" ? curPrice * (1 - slPct / 100) : curPrice * (1 + slPct / 100);
             const tpPrice = side === "LONG" ? curPrice * (1 + tpPct / 100) : curPrice * (1 - tpPct / 100);
 
@@ -3187,6 +3199,7 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
               marginUsdt,
               leverage,
               notionalUsdt: notional,
+              openFeeUsdt: Number(openFee.toFixed(4)),
               contracts: notional / curPrice,
               stopLossPrice,
               stopLossPct: slPct,
@@ -3261,8 +3274,9 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
               ? (curPrice - pos.entryPrice) / pos.entryPrice
               : (pos.entryPrice - curPrice) / pos.entryPrice;
             const grossPnl = pos.notionalUsdt * pctMove;
+            const openFee = pos.openFeeUsdt !== undefined ? pos.openFeeUsdt : pos.notionalUsdt * 0.0005;
             const exitFee = pos.notionalUsdt * 0.0005;
-            const netPnl = grossPnl - exitFee;
+            const netPnl = grossPnl - openFee - exitFee;
             const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
 
             const closedTrade = {
@@ -3279,7 +3293,7 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
               durationMin: Math.max(1, Math.round((Date.now() - pos.openTime) / 60000)),
               exitReason: netPnl >= 0 ? "TRAILING_TP" : "STOP_LOSS",
               grossPnlUsdt: Number(grossPnl.toFixed(4)),
-              feesUsdt: Number((exitFee * 2).toFixed(4)),
+              feesUsdt: Number((openFee + exitFee).toFixed(4)),
               netPnlUsdt: Number(netPnl.toFixed(4)),
               roePct: Number(roePct.toFixed(2))
             };
@@ -3291,7 +3305,9 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
             if (fs.existsSync(futStateF)) {
               try { st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) }; } catch {}
             }
-            st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt || 0) + pos.marginUsdt + netPnl).toFixed(4));
+            // openFee ya fue descontado al abrir; al cerrar devolvemos margen + grossPnl - exitFee
+            // así (Balance Final - Balance Antes de Abrir) === netPnl exactamente
+            st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 0) + pos.marginUsdt + grossPnl - exitFee).toFixed(4));
             fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
 
             let tr: any[] = [];
@@ -3301,8 +3317,17 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
             tr.push(closedTrade);
             fs.writeFileSync(futTradesF, JSON.stringify(tr, null, 2), "utf-8");
 
+            const remainingLocked = posArr.reduce((acc: number, p: any) => acc + (p.marginUsdt || 0), 0);
+            const totalEquityUsdt = Number((st.virtualBalanceUsdt + remainingLocked).toFixed(4));
+
             res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ success: true, closedTrade, virtualBalanceUsdt: st.virtualBalanceUsdt }));
+            res.end(JSON.stringify({
+              success: true,
+              closedTrade,
+              virtualBalanceUsdt: st.virtualBalanceUsdt,
+              totalEquityUsdt,
+              openPositions: posArr
+            }));
           } catch (e: any) {
             res.writeHead(400, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ success: false, error: e.message }));

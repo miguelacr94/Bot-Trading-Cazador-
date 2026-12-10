@@ -2501,9 +2501,10 @@
       const w = stats.wins || 0;
       const l = stats.losses || 0;
       const openCount = (fut.positions || []).length;
-      const bal = (stats.virtualBalanceUsdt !== undefined ? stats.virtualBalanceUsdt : 10).toFixed(2);
-      cardLiveStatus.innerHTML = `💼 Balance: <b>$${bal} USDT</b> | ` +
-        `PnL Hoy: <b>${pnlSign}${pnl.toFixed(3)} USDT</b> | ` +
+      const freeBal = stats.virtualBalanceUsdt !== undefined ? stats.virtualBalanceUsdt : 10;
+      const equity = stats.totalEquityUsdt !== undefined ? stats.totalEquityUsdt : (freeBal + (stats.lockedMarginUsdt || 0) + fpnl);
+      cardLiveStatus.innerHTML = `💼 Patrimonio: <b>$${equity.toFixed(3)} USDT</b>${openCount > 0 ? ` <span style="opacity:0.8;">(Libre: $${freeBal.toFixed(2)})</span>` : ""} | ` +
+        `PnL Cerrado: <b style="color:${pnl >= 0 ? '#34d399' : '#f87171'}">${pnlSign}${pnl.toFixed(3)} USDT</b> | ` +
         `Win Rate: <b>${wr}% (${w}W / ${l}L)</b> | ` +
         `Posiciones: <b>${openCount} / ${st.maxActivePositions || 3}</b>` +
         (openCount > 0 ? ` | Floating: <b style="color:${fpnl >= 0 ? '#34d399' : '#f87171'}">${fpnlSign}${fpnl.toFixed(3)} USDT</b>` : '');
@@ -2513,7 +2514,15 @@
     if (initEl) initEl.textContent = "$" + (stats.startingBalanceUsdt || 10).toFixed(2) + " USDT";
 
     const curEl = document.getElementById("fut-dev-cur-balance");
-    if (curEl) curEl.textContent = "$" + (stats.virtualBalanceUsdt || 100).toFixed(2) + " USDT";
+    if (curEl) {
+      const freeBal = stats.virtualBalanceUsdt !== undefined ? stats.virtualBalanceUsdt : 10;
+      const fpnl = stats.floatingPnlUsdt || 0;
+      const equity = stats.totalEquityUsdt !== undefined ? stats.totalEquityUsdt : (freeBal + (stats.lockedMarginUsdt || 0) + fpnl);
+      const openCount = (fut.positions || []).length;
+      curEl.textContent = openCount > 0
+        ? `$${equity.toFixed(3)} USDT (Libre $${freeBal.toFixed(2)})`
+        : `$${freeBal.toFixed(3)} USDT`;
+    }
 
     const realPnlEl = document.getElementById("fut-dev-realized-pnl");
     if (realPnlEl) {
@@ -4251,7 +4260,6 @@
     const key = String(posId || posSymbol || "").trim();
     if (!key || window._simClosingIds.has(key)) return;
     window._simClosingIds.add(key);
-    if (posSymbol) window._simClosingIds.add(posSymbol);
     const origText = triggerBtn ? triggerBtn.textContent : "";
     if (triggerBtn) {
       triggerBtn.disabled = true;
@@ -4269,24 +4277,34 @@
       });
       const d = await res.json().catch(() => ({}));
       if (res.ok && d.success) {
-        window._latestFutPositions = (window._latestFutPositions || []).filter(
-          (p) => p.id !== posId && (!symToSend || p.symbol !== symToSend)
-        );
+        if (Array.isArray(d.openPositions)) {
+          window._latestFutPositions = d.openPositions.filter((p) => !window._simClosingIds.has(p.id || p.symbol));
+        } else {
+          window._latestFutPositions = (window._latestFutPositions || []).filter(
+            (p) => (posId ? p.id !== posId : p.symbol !== symToSend)
+          );
+        }
         updateScalpLivePnlBox();
         if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
         const net = Number(d.closedTrade?.netPnlUsdt || 0);
-        const balStr = d.virtualBalanceUsdt !== undefined ? ` | Balance: $${Number(d.virtualBalanceUsdt).toFixed(2)}` : "";
+        const freeBal = d.virtualBalanceUsdt !== undefined ? Number(d.virtualBalanceUsdt) : null;
+        const eqBal = d.totalEquityUsdt !== undefined ? Number(d.totalEquityUsdt) : freeBal;
+        const curEl = document.getElementById("fut-dev-cur-balance");
+        if (curEl && eqBal !== null) {
+          curEl.textContent = (window._latestFutPositions || []).length > 0
+            ? `$${eqBal.toFixed(3)} USDT (Libre $${freeBal.toFixed(2)})`
+            : `$${freeBal.toFixed(3)} USDT`;
+        }
+        const balStr = eqBal !== null ? ` | Patrimonio: $${eqBal.toFixed(3)}` : "";
         if (typeof showToast === "function") showToast(`✅ Posición cerrada: ${net >= 0 ? "+" : ""}${net.toFixed(3)} USDT${balStr}`);
         tick();
+        refreshScalpChart();
+        refreshScalpRadar();
         setTimeout(() => {
           window._simClosingIds.delete(key);
-          if (posSymbol) window._simClosingIds.delete(posSymbol);
-          refreshScalpChart();
-          refreshScalpRadar();
-        }, 400);
+        }, 2000);
       } else {
         window._simClosingIds.delete(key);
-        if (posSymbol) window._simClosingIds.delete(posSymbol);
         if (triggerBtn) {
           triggerBtn.disabled = false;
           triggerBtn.textContent = `⚠️ ${d.error || "Reintentar cerrar"}`;
@@ -4296,7 +4314,6 @@
       }
     } catch (err) {
       window._simClosingIds.delete(key);
-      if (posSymbol) window._simClosingIds.delete(posSymbol);
       if (triggerBtn) {
         triggerBtn.disabled = false;
         triggerBtn.textContent = origText || "⚡ SALIR VOLUNTARIAMENTE";
@@ -4556,7 +4573,7 @@
     const boxEl = document.getElementById("scalp-live-pnl-content");
     if (!symEl || !boxEl) return;
     const positions = (window._latestFutPositions || []).filter(
-      (p) => !window._simClosingIds.has(p.id || p.symbol) && !window._simClosingIds.has(p.symbol)
+      (p) => !window._simClosingIds.has(p.id || p.symbol)
     );
     if (positions.length === 0) {
       if (boxEl.dataset.posKey !== "empty") {
@@ -4615,7 +4632,9 @@
         : (pos.entryPrice - curP) / pos.entryPrice;
       const priceMovePct = pctMove * 100;
       const liveGross = pos.notionalUsdt * pctMove;
-      const liveNet = liveGross - pos.notionalUsdt * 0.0005;
+      const openFee = pos.openFeeUsdt !== undefined ? pos.openFeeUsdt : pos.notionalUsdt * 0.0005;
+      const exitFee = pos.notionalUsdt * 0.0005;
+      const liveNet = liveGross - openFee - exitFee;
       const roe = pos.marginUsdt > 0 ? (liveNet / pos.marginUsdt) * 100 : 0;
       const isWin = liveNet >= 0;
       const color = isWin ? "#34d399" : "#f87171";
