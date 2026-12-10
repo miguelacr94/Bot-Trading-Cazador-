@@ -758,8 +758,14 @@ export class TrailingMasterBot {
                                 pos.qty = total;
                                 pos.buyPrice = reconciledBuy;
                                 pos.investedUsdt = total * reconciledBuy;
+                                // 🛡️ CRÍTICO: Al reconciliar saldo histórico/huérfano, JAMÁS dejar Stop-Loss de contención activo sobre esa bolsa
+                                delete pos.containmentStopLossPct;
+                                if (this.controls.strategySettings?.symbolContainmentSL?.[sym]) {
+                                    delete this.controls.strategySettings.symbolContainmentSL[sym];
+                                    this.saveStrategyControls();
+                                }
                                 this.saveTrailingPositions();
-                                console.log(`🔄 [RECONCILIACIÓN SALDO REAL: ${sym}] Ajustado de ${trackedTotalQty.toFixed(4)} → ${total.toFixed(4)} ${asset} (compra $${fmtPrice(reconciledBuy)} | invertido $${pos.investedUsdt.toFixed(2)} USDT).`);
+                                console.log(`🔄 [RECONCILIACIÓN SALDO REAL: ${sym}] Ajustado de ${trackedTotalQty.toFixed(4)} → ${total.toFixed(4)} ${asset} (compra $${fmtPrice(reconciledBuy)} | SL desactivado por seguridad).`);
                             }
                         }
                         catch { }
