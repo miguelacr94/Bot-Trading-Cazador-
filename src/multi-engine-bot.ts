@@ -2917,7 +2917,9 @@ export class TrailingMasterBot {
         if (dipCandidates.length > 0) {
           dipCandidates.sort((a, b) => b.score - a.score);
           const bestDip = dipCandidates[0];
-          const lotUsdt = Math.min(40, Math.max(this.minUsdtToTrade, Math.floor(availableUsdt * 0.85 * 100) / 100));
+          const lotUsdt = availableUsdt >= 22
+            ? Math.min(45, Math.max(22, Math.floor(availableUsdt * 0.85 * 100) / 100))
+            : Math.max(this.minUsdtToTrade, Math.floor(availableUsdt * 0.90 * 100) / 100);
           this.lastUptrendPullbackTime = now;
           await this.registerShadowCapture(
             bestDip.sym,
@@ -2932,7 +2934,9 @@ export class TrailingMasterBot {
       }
       candidates.sort((a, b) => b.score - a.score);
       const best = candidates[0];
-      const lotUsdt = Math.min(40, Math.max(this.minUsdtToTrade, Math.floor(availableUsdt * 0.85 * 100) / 100));
+      const lotUsdt = availableUsdt >= 22
+        ? Math.min(45, Math.max(22, Math.floor(availableUsdt * 0.85 * 100) / 100))
+        : Math.max(this.minUsdtToTrade, Math.floor(availableUsdt * 0.90 * 100) / 100);
 
       this.lastUptrendPullbackTime = now;
       // 📸 PROTOCOLO CAPTURA VIRTUAL + SEGURO DOBLE DINÁMICO:
@@ -4201,12 +4205,12 @@ export class TrailingMasterBot {
             callback = Math.max(0.24, pos.customCallbackPct || 0.28);
             minGain = Math.max(1.50, pos.customMinGainPct || 1.50);
           } else {
-            // ⚡ DÍAS DE SEMANA: Rotación ágil de capital (+0.62% a +0.68%) sin protocolos que estanquen el saldo
-            if (!pos.customCallbackPct) callback = Math.min(callback, 0.18);
-            if (pos.customMinGainPct && pos.customMinGainPct > 0) {
-              minGain = pos.customMinGainPct;
+            // ⚡ DÍAS DE SEMANA: Piso mínimo rentable (+1.50% si no hay meta personalizada) para que comisiones y SL no coman la ganancia
+            if (!pos.customCallbackPct) callback = Math.min(callback, 0.22);
+            if (effectiveCustomMinGain && effectiveCustomMinGain > 0) {
+              minGain = effectiveCustomMinGain;
             } else {
-              minGain = Math.min(minGain, 0.68);
+              minGain = Math.max(minGain, 1.50);
             }
           }
 
