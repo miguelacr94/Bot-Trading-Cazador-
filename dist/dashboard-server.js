@@ -2780,6 +2780,196 @@ export class DashboardServer {
                 })();
                 return;
             }
+            if (parsedUrl.pathname === "/api/futures/scalp-radar" &&
+                req.method === "GET") {
+                (async () => {
+                    try {
+                        const watchSyms = ["BTCUSDT", "SOLUSDT", "ETHUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT"];
+                        const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
+                        const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
+                        let openPositions = [];
+                        if (fs.existsSync(futPosF)) {
+                            try {
+                                openPositions = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
+                            }
+                            catch { }
+                        }
+                        let st = { isSimulated: true, virtualBalanceUsdt: 10, startingBalanceUsdt: 10, defaultMarginPerTrade: 2.5, defaultLeverage: 5, stopLossPct: 0.5, trailingTriggerPct: 1.0 };
+                        if (fs.existsSync(futStateF)) {
+                            try {
+                                st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                            }
+                            catch { }
+                        }
+                        const calcMetrics = (klines) => {
+                            const closes = klines.map((k) => parseFloat(k[4]));
+                            const opens = klines.map((k) => parseFloat(k[1]));
+                            const highs = klines.map((k) => parseFloat(k[2]));
+                            const lows = klines.map((k) => parseFloat(k[3]));
+                            const cur = closes[closes.length - 1] || 0;
+                            const kEma = 2 / 21;
+                            let ema20 = closes[0] || cur;
+                            for (let i = 1; i < closes.length; i++)
+                                ema20 = closes[i] * kEma + ema20 * (1 - kEma);
+                            let g = 0, l = 0;
+                            if (closes.length >= 15) {
+                                for (let i = closes.length - 14; i < closes.length; i++) {
+                                    const d = closes[i] - closes[i - 1];
+                                    if (d > 0)
+                                        g += d;
+                                    else
+                                        l -= d;
+                                }
+                            }
+                            const rsi = l === 0 ? (g > 0 ? 100 : 50) : 100 - 100 / (1 + g / l);
+                            const last3 = klines.slice(-3);
+                            const totQ = last3.reduce((a, b) => a + parseFloat(b[7] || "0"), 0);
+                            const buyQ = last3.reduce((a, b) => a + parseFloat(b[10] || "0"), 0);
+                            const cvd = totQ > 0 ? (buyQ / totQ) * 100 : 50;
+                            const lastOpen = opens[opens.length - 1] || cur;
+                            const lastHigh = highs[highs.length - 1] || cur;
+                            const lastLow = lows[lows.length - 1] || cur;
+                            const rng = lastHigh - lastLow;
+                            const upperWickRatio = rng > 0 ? (lastHigh - Math.max(lastOpen, cur)) / rng : 0;
+                            const lowerWickRatio = rng > 0 ? (Math.min(lastOpen, cur) - lastLow) / rng : 0;
+                            return {
+                                cur,
+                                ema20,
+                                emaDiffPct: ema20 > 0 ? ((cur - ema20) / ema20) * 100 : 0,
+                                rsi,
+                                cvd,
+                                isGreen: cur >= lastOpen,
+                                upperWickRatio,
+                                lowerWickRatio
+                            };
+                        };
+                        const fetchKlines = async (sym, tf) => {
+                            try {
+                                const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=35`);
+                                const d = await r.json();
+                                if (Array.isArray(d) && d.length > 0)
+                                    return d;
+                            }
+                            catch { }
+                            const r2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=35`);
+                            const d2 = await r2.json();
+                            return Array.isArray(d2) ? d2 : [];
+                        };
+                        // 1. Evaluar consejo de salida si hay posición abierta
+                        let exitAdvice = null;
+                        if (openPositions.length > 0) {
+                            const pos = openPositions[0];
+                            const k5 = await fetchKlines(pos.symbol, "5m");
+                            if (k5.length > 0) {
+                                const m5 = calcMetrics(k5);
+                                const curP = m5.cur;
+                                const pctMove = pos.side === "LONG"
+                                    ? (curP - pos.entryPrice) / pos.entryPrice
+                                    : (pos.entryPrice - curP) / pos.entryPrice;
+                                const priceMovePct = pctMove * 100;
+                                const gross = pos.notionalUsdt * pctMove;
+                                const net = gross - pos.notionalUsdt * 0.0005;
+                                const roe = pos.marginUsdt > 0 ? (net / pos.marginUsdt) * 100 : 0;
+                                const openMin = Math.round((Date.now() - pos.openTime) / 60000);
+                                let shouldExitNow = false;
+                                let tone = "hold";
+                                let message = `Mantener ${pos.side}: aún en rango sano (${priceMovePct >= 0 ? "+" : ""}${priceMovePct.toFixed(2)}% | RSI 5m ${m5.rsi.toFixed(1)}).`;
+                                if (priceMovePct >= 0.45 && ((pos.side === "LONG" && (m5.rsi >= 67 || m5.upperWickRatio >= 0.38 || m5.cvd <= 44)) || (pos.side === "SHORT" && (m5.rsi <= 33 || m5.lowerWickRatio >= 0.38 || m5.cvd >= 56)))) {
+                                    shouldExitNow = true;
+                                    tone = "take_profit";
+                                    message = `💰 ¡MOMENTO DE COBRAR! Llevas +${priceMovePct.toFixed(2)}% (+$${net.toFixed(3)} USDT) y aparece señal de agotamiento (RSI ${m5.rsi.toFixed(1)} / CVD ${m5.cvd.toFixed(0)}%). Recomendado SALIR YA.`;
+                                }
+                                else if (priceMovePct >= 0.75) {
+                                    shouldExitNow = true;
+                                    tone = "take_profit";
+                                    message = `🎯 ¡BUENA GANANCIA (+$${net.toFixed(3)} USDT / +${roe.toFixed(1)}% ROE)! Ya estás cerca de la meta; puedes asegurar ganancia ahora mismo.`;
+                                }
+                                else if (openMin >= 25 && Math.abs(priceMovePct) < 0.25) {
+                                    shouldExitNow = true;
+                                    tone = "warning";
+                                    message = `⏱️ Lleva ${openMin} min lateral sin despegar (${priceMovePct >= 0 ? "+" : ""}${priceMovePct.toFixed(2)}%). En scalping puedes salir ahora y buscar otro par más claro.`;
+                                }
+                                else if (priceMovePct <= -0.35 && ((pos.side === "LONG" && m5.cvd <= 40 && !m5.isGreen) || (pos.side === "SHORT" && m5.cvd >= 60 && m5.isGreen))) {
+                                    tone = "warning";
+                                    message = `⚠️ Presión en contra (${priceMovePct.toFixed(2)}%, CVD ${m5.cvd.toFixed(0)}%). Puedes esperar tu Stop-Loss automático o cortar ya si ves ruptura.`;
+                                }
+                                exitAdvice = {
+                                    positionId: pos.id,
+                                    symbol: pos.symbol,
+                                    side: pos.side,
+                                    curPrice: curP,
+                                    priceMovePct: Number(priceMovePct.toFixed(2)),
+                                    liveNetUsdt: Number(net.toFixed(3)),
+                                    roePct: Number(roe.toFixed(2)),
+                                    openMin,
+                                    shouldExitNow,
+                                    tone,
+                                    message
+                                };
+                            }
+                        }
+                        // 2. Escanear los 6 mercados buscando la mejor oportunidad alineada (15m + 5m)
+                        const openSet = new Set(openPositions.map((p) => p.symbol));
+                        const signals = [];
+                        for (const sym of watchSyms) {
+                            if (openSet.has(sym))
+                                continue;
+                            try {
+                                const [k15, k5] = await Promise.all([fetchKlines(sym, "15m"), fetchKlines(sym, "5m")]);
+                                if (k15.length < 20 || k5.length < 20)
+                                    continue;
+                                const m15 = calcMetrics(k15);
+                                const m5 = calcMetrics(k5);
+                                // LONG alineado: 15m alcista (> EMA20) + 5m en zona sana/pullback (RSI 34-58) + vela 5m verde + CVD >= 53%
+                                if (m15.emaDiffPct > 0.04 && m5.rsi >= 34 && m5.rsi <= 58 && m5.isGreen && m5.cvd >= 53) {
+                                    const score = m15.emaDiffPct * 20 + (m5.cvd - 50) * 1.5 + (60 - m5.rsi);
+                                    signals.push({
+                                        symbol: sym,
+                                        side: "LONG",
+                                        curPrice: m5.cur,
+                                        score,
+                                        reason: `Tendencia 15m alcista (+${m15.emaDiffPct.toFixed(2)}% > EMA20) + 5m girando verde (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}% compras).`,
+                                        suggestedMargin: Math.min(st.virtualBalanceUsdt || 2.5, st.defaultMarginPerTrade || 2.5),
+                                        suggestedLeverage: st.defaultLeverage || 5,
+                                        suggestedSlPct: 0.5,
+                                        suggestedTpPct: 1.0
+                                    });
+                                }
+                                // SHORT alineado: 15m bajista (< EMA20) + 5m en zona sana/rebote (RSI 42-66) + vela 5m roja + CVD <= 47%
+                                else if (m15.emaDiffPct < -0.04 && m5.rsi >= 42 && m5.rsi <= 66 && !m5.isGreen && m5.cvd <= 47) {
+                                    const score = Math.abs(m15.emaDiffPct) * 20 + (50 - m5.cvd) * 1.5 + (m5.rsi - 40);
+                                    signals.push({
+                                        symbol: sym,
+                                        side: "SHORT",
+                                        curPrice: m5.cur,
+                                        score,
+                                        reason: `Tendencia 15m bajista (${m15.emaDiffPct.toFixed(2)}% < EMA20) + 5m rechazando en rojo (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`,
+                                        suggestedMargin: Math.min(st.virtualBalanceUsdt || 2.5, st.defaultMarginPerTrade || 2.5),
+                                        suggestedLeverage: st.defaultLeverage || 5,
+                                        suggestedSlPct: 0.5,
+                                        suggestedTpPct: 1.0
+                                    });
+                                }
+                            }
+                            catch { }
+                        }
+                        signals.sort((a, b) => b.score - a.score);
+                        const bestSignal = signals.length > 0 ? signals[0] : null;
+                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        res.end(JSON.stringify({
+                            scannedCount: watchSyms.length,
+                            virtualBalanceUsdt: st.virtualBalanceUsdt || 10,
+                            signal: bestSignal,
+                            exitAdvice
+                        }));
+                    }
+                    catch (e) {
+                        res.writeHead(500, { "Content-Type": "application/json" });
+                        res.end(JSON.stringify({ error: e.message }));
+                    }
+                })();
+                return;
+            }
             if (parsedUrl.pathname === "/api/futures/sim-manual-open" &&
                 req.method === "POST") {
                 let body = "";

@@ -4240,6 +4240,180 @@
   // ---------- SALA DE ENTRENAMIENTO SCALPING MANUAL + GRÁFICO EN VIVO ----------
   let scalpChartTimer = null;
   let lastScalpChartData = null;
+  let lastTutorNotifiedSig = "";
+  let ignoredTutorSignalKey = "";
+
+  function playTutorBeep(isExit) {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = isExit ? 880 : 660;
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.22);
+    } catch {}
+  }
+
+  async function refreshScalpRadar() {
+    const box = document.getElementById("scalp-tutor-alert-box");
+    const titleEl = document.getElementById("scalp-tutor-alert-title");
+    const descEl = document.getElementById("scalp-tutor-alert-desc");
+    const actEl = document.getElementById("scalp-tutor-alert-actions");
+    if (!box || !titleEl || !descEl || !actEl) return;
+
+    try {
+      const res = await fetch("/api/futures/scalp-radar");
+      if (!res.ok) return;
+      const d = await res.json();
+      const bal = Number(d.virtualBalanceUsdt || 10).toFixed(2);
+
+      // Prioridad 1: Si hay posición abierta, mostrar Monitor de Salida del Tutor ("SALIR YA")
+      if (d.exitAdvice) {
+        const ex = d.exitAdvice;
+        const isProfit = ex.liveNetUsdt >= 0;
+        const borderCol = ex.shouldExitNow
+          ? (ex.tone === "take_profit" ? "#10b981" : "#f59e0b")
+          : "rgba(56,189,248,0.45)";
+        box.style.borderColor = borderCol;
+        box.style.background = ex.shouldExitNow
+          ? (ex.tone === "take_profit" ? "rgba(16,185,129,0.14)" : "rgba(245,158,11,0.14)")
+          : "rgba(15,23,42,0.92)";
+
+        titleEl.innerHTML = `${ex.shouldExitNow ? "🔔" : "👁️"} Operación Activa: <b>${ex.symbol} ${ex.side}</b> · <span style="color:${isProfit ? "#34d399" : "#f87171"};">${isProfit ? "+" : ""}${ex.liveNetUsdt.toFixed(3)} USDT (${isProfit ? "+" : ""}${ex.roePct.toFixed(1)}% ROE)</span> · Saldo libre: $${bal}`;
+        descEl.textContent = ex.message;
+
+        actEl.innerHTML = `
+          <button type="button" id="btn-tutor-view-pair" style="background:rgba(56,189,248,0.18); color:#7dd3fc; border:1px solid rgba(56,189,248,0.4); padding:7px 11px; border-radius:7px; font-size:11px; font-weight:700; cursor:pointer;">📊 Ver ${ex.symbol.replace("USDT", "")}</button>
+          <button type="button" id="btn-tutor-exit-now" style="background:${ex.shouldExitNow ? "linear-gradient(135deg,#10b981,#059669)" : "#ef4444"}; color:#fff; border:none; padding:8px 14px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">${ex.shouldExitNow ? "💰 SALIR YA (Recomendado)" : "⚡ SALIR AHORA"}</button>
+        `;
+
+        const viewBtn = document.getElementById("btn-tutor-view-pair");
+        if (viewBtn) {
+          viewBtn.onclick = () => {
+            const symSel = document.getElementById("scalp-symbol");
+            if (symSel && symSel.value !== ex.symbol) {
+              symSel.value = ex.symbol;
+              refreshScalpChart();
+            }
+          };
+        }
+        const exitBtn = document.getElementById("btn-tutor-exit-now");
+        if (exitBtn) {
+          exitBtn.onclick = async () => {
+            exitBtn.disabled = true;
+            exitBtn.textContent = "Cerrando…";
+            const rClose = await fetch("/api/futures/sim-manual-close", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: ex.positionId })
+            });
+            const dc = await rClose.json();
+            if (rClose.ok && dc.success) {
+              const net = dc.closedTrade?.netPnlUsdt || 0;
+              if (typeof showToast === "function") showToast(`✅ Cerrado: ${net >= 0 ? "+" : ""}${net.toFixed(3)} USDT | Balance: $${Number(dc.virtualBalanceUsdt).toFixed(2)}`);
+              tick();
+              refreshScalpChart();
+              refreshScalpRadar();
+            }
+          };
+        }
+
+        if (ex.shouldExitNow && lastTutorNotifiedSig !== `exit_${ex.positionId}_${ex.tone}`) {
+          lastTutorNotifiedSig = `exit_${ex.positionId}_${ex.tone}`;
+          playTutorBeep(true);
+          if (typeof showToast === "function") showToast(`🔔 Tutor Scalping: ${ex.message}`);
+        }
+        return;
+      }
+
+      // Prioridad 2: Si hay señal clara de entrada ("ENTRAR YA")
+      const sig = d.signal;
+      const sigKey = sig ? `${sig.symbol}_${sig.side}` : "";
+      if (sig && sigKey !== ignoredTutorSignalKey) {
+        const isLong = sig.side === "LONG";
+        box.style.borderColor = isLong ? "rgba(16,185,129,0.8)" : "rgba(239,68,68,0.8)";
+        box.style.background = isLong ? "rgba(16,185,129,0.14)" : "rgba(239,68,68,0.14)";
+        titleEl.innerHTML = `🔔 ¡OPORTUNIDAD DE SCALPING DETECTADA! — <span style="color:${isLong ? "#34d399" : "#f87171"};">${sig.symbol} ${sig.side} ${sig.suggestedLeverage}x</span> (Margen $${Number(sig.suggestedMargin).toFixed(2)} | SL -${sig.suggestedSlPct}% | TP +${sig.suggestedTpPct}%) · Saldo: $${bal}`;
+        descEl.textContent = sig.reason;
+        actEl.innerHTML = `
+          <button type="button" id="btn-tutor-enter-now" style="background:${isLong ? "linear-gradient(135deg,#10b981,#059669)" : "linear-gradient(135deg,#ef4444,#dc2626)"}; color:#fff; border:none; padding:8px 14px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer; box-shadow:0 0 12px rgba(16,185,129,0.35);">🚀 ENTRAR YA (${sig.side} SIMULADO)</button>
+          <button type="button" id="btn-tutor-ignore" style="background:rgba(255,255,255,0.08); color:#cbd5e1; border:1px solid rgba(255,255,255,0.18); padding:7px 10px; border-radius:7px; font-size:11px; font-weight:700; cursor:pointer;">⏭️ Ignorar</button>
+        `;
+
+        const symSel = document.getElementById("scalp-symbol");
+        if (symSel && symSel.value !== sig.symbol) {
+          symSel.value = sig.symbol;
+          refreshScalpChart();
+        }
+        const mEl = document.getElementById("scalp-margin");
+        const lEl = document.getElementById("scalp-lev");
+        const slEl = document.getElementById("scalp-sl");
+        const tpEl = document.getElementById("scalp-tp");
+        if (mEl) mEl.value = Number(sig.suggestedMargin).toFixed(1);
+        if (lEl) lEl.value = String(sig.suggestedLeverage);
+        if (slEl) slEl.value = String(sig.suggestedSlPct);
+        if (tpEl) tpEl.value = String(sig.suggestedTpPct);
+
+        const enterBtn = document.getElementById("btn-tutor-enter-now");
+        if (enterBtn) {
+          enterBtn.onclick = async () => {
+            enterBtn.disabled = true;
+            enterBtn.textContent = "Abriendo…";
+            const rOpen = await fetch("/api/futures/sim-manual-open", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                symbol: sig.symbol,
+                side: sig.side,
+                marginUsdt: sig.suggestedMargin,
+                leverage: sig.suggestedLeverage,
+                slPct: sig.suggestedSlPct,
+                tpPct: sig.suggestedTpPct
+              })
+            });
+            const doRes = await rOpen.json();
+            if (rOpen.ok && doRes.success) {
+              if (typeof showToast === "function") showToast(`🚀 ${sig.side} abierto en ${sig.symbol} (Simulador)`);
+              tick();
+              refreshScalpChart();
+              refreshScalpRadar();
+            } else {
+              if (typeof showToast === "function") showToast(`⚠️ ${doRes.error || "No se pudo abrir"}`);
+              enterBtn.disabled = false;
+            }
+          };
+        }
+        const ignBtn = document.getElementById("btn-tutor-ignore");
+        if (ignBtn) {
+          ignBtn.onclick = () => {
+            ignoredTutorSignalKey = sigKey;
+            refreshScalpRadar();
+          };
+        }
+
+        if (lastTutorNotifiedSig !== `entry_${sigKey}`) {
+          lastTutorNotifiedSig = `entry_${sigKey}`;
+          playTutorBeep(false);
+          if (typeof showToast === "function") showToast(`🔔 ¡Entrada ${sig.side} en ${sig.symbol} lista en tu Sala de Scalping!`);
+        }
+        return;
+      }
+
+      // Sin señal limpia todavía
+      box.style.borderColor = "rgba(148,163,184,0.28)";
+      box.style.background = "rgba(15,23,42,0.9)";
+      titleEl.innerHTML = `📡 Escaneando ${d.scannedCount || 6} mercados en vivo · Saldo Simulado: <b style="color:#34d399;">$${bal} USDT</b>`;
+      descEl.textContent = "Esperando alineación limpia (Tendencia 15m + Pullback/Giro 5m + RSI sano + CVD real). Apenas aparezca una oportunidad, saltará la alerta con botón ENTRAR YA.";
+      actEl.innerHTML = "";
+    } catch {}
+  }
 
   function updateScalpLivePnlBox() {
     const symEl = document.getElementById("scalp-symbol");
@@ -4511,11 +4685,13 @@
     });
 
     refreshScalpChart();
+    refreshScalpRadar();
     if (!scalpChartTimer) {
       scalpChartTimer = setInterval(() => {
         const tabFut = document.getElementById("tab-futures");
         if (tabFut && tabFut.classList.contains("active")) {
           refreshScalpChart();
+          refreshScalpRadar();
         }
       }, 3000);
     }
