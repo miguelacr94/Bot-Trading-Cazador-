@@ -2794,7 +2794,7 @@ export class DashboardServer {
                             }
                             catch { }
                         }
-                        let st = { isSimulated: true, virtualBalanceUsdt: 100, startingBalanceUsdt: 100, defaultMarginPerTrade: 5, defaultLeverage: 5, stopLossPct: 0.5, trailingTriggerPct: 1.0 };
+                        let st = { isSimulated: true, virtualBalanceUsdt: 10, startingBalanceUsdt: 10, defaultMarginPerTrade: 2.5, defaultLeverage: 5, stopLossPct: 0.5, trailingTriggerPct: 1.0 };
                         if (fs.existsSync(futStateF)) {
                             try {
                                 st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
@@ -2802,8 +2802,9 @@ export class DashboardServer {
                             catch { }
                         }
                         if ((st.virtualBalanceUsdt || 0) < 1 && openPositions.length === 0) {
-                            st.virtualBalanceUsdt = 100;
-                            st.startingBalanceUsdt = 100;
+                            st.virtualBalanceUsdt = 10;
+                            st.startingBalanceUsdt = 10;
+                            st.defaultMarginPerTrade = 2.5;
                             st.isSimulated = true;
                             try {
                                 fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
@@ -2976,7 +2977,7 @@ export class DashboardServer {
                         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
                         res.end(JSON.stringify({
                             scannedCount: watchSyms.length,
-                            virtualBalanceUsdt: st.virtualBalanceUsdt || 100,
+                            virtualBalanceUsdt: st.virtualBalanceUsdt ?? 10,
                             openPositions: liveOpenPositions,
                             signal: bestSignal,
                             exitAdvice
@@ -3019,12 +3020,14 @@ export class DashboardServer {
                             catch { }
                         }
                         if ((st.virtualBalanceUsdt || 0) < marginUsdt && posArr.length === 0) {
-                            st.virtualBalanceUsdt = Math.max(100, marginUsdt * 4);
-                            st.startingBalanceUsdt = st.virtualBalanceUsdt;
+                            st.virtualBalanceUsdt = 10;
+                            st.startingBalanceUsdt = 10;
+                            st.defaultMarginPerTrade = 2.5;
+                            st.isSimulated = true;
                         }
                         if ((st.virtualBalanceUsdt || 0) < marginUsdt) {
                             res.writeHead(400, { "Content-Type": "application/json" });
-                            res.end(JSON.stringify({ success: false, error: `Saldo virtual insuficiente ($${(st.virtualBalanceUsdt || 0).toFixed(2)} USDT). Cierra una posición o reinicia balance.` }));
+                            res.end(JSON.stringify({ success: false, error: `Saldo virtual insuficiente ($${(st.virtualBalanceUsdt || 0).toFixed(2)} USDT). Usa el botón Reiniciar a $10 USDT.` }));
                             return;
                         }
                         let curPrice = this.prices[sym] || 0;
@@ -3151,6 +3154,38 @@ export class DashboardServer {
                         res.end(JSON.stringify({ success: false, error: e.message }));
                     }
                 });
+                return;
+            }
+            if (parsedUrl.pathname === "/api/futures/sim-reset-10" &&
+                req.method === "POST") {
+                try {
+                    const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
+                    const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
+                    const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
+                    const cleanState = {
+                        isSimulated: true,
+                        enabled: false,
+                        virtualBalanceUsdt: 10,
+                        startingBalanceUsdt: 10,
+                        maxActivePositions: 3,
+                        defaultMarginPerTrade: 2.5,
+                        defaultLeverage: 5,
+                        leverageMode: "fixed_5",
+                        stopLossPct: 0.5,
+                        trailingTriggerPct: 1.0,
+                        trailingCallbackPct: 0.25,
+                        lastScanTime: Date.now()
+                    };
+                    fs.writeFileSync(futStateF, JSON.stringify(cleanState, null, 2), "utf-8");
+                    fs.writeFileSync(futPosF, "[]", "utf-8");
+                    fs.writeFileSync(futTradesF, "[]", "utf-8");
+                    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                    res.end(JSON.stringify({ success: true, state: cleanState }));
+                }
+                catch (e) {
+                    res.writeHead(400, { "Content-Type": "application/json" });
+                    res.end(JSON.stringify({ success: false, error: e.message }));
+                }
                 return;
             }
             if (parsedUrl.pathname === "/api/strategies/toggle" &&

@@ -4692,6 +4692,29 @@
     if (btnLong) btnLong.addEventListener("click", () => openManualOrder("LONG"));
     if (btnShort) btnShort.addEventListener("click", () => openManualOrder("SHORT"));
 
+    const btnReset10 = document.getElementById("scalp-btn-reset-10");
+    if (btnReset10) {
+      btnReset10.addEventListener("click", async () => {
+        btnReset10.disabled = true;
+        try {
+          const res = await fetch("/api/futures/sim-reset-10", { method: "POST" });
+          const d = await res.json();
+          if (res.ok && d.success) {
+            window._latestFutPositions = [];
+            ignoredTutorSignalKey = "";
+            lastTutorNotifiedSig = "";
+            updateScalpLivePnlBox();
+            if (typeof showToast === "function") showToast("✅ Cuenta de práctica reiniciada a $10.00 USDT simulados");
+            tick();
+            refreshScalpChart();
+            refreshScalpRadar();
+          }
+        } catch {} finally {
+          btnReset10.disabled = false;
+        }
+      });
+    }
+
     document.addEventListener("click", async (e) => {
       const closeBtn = e.target.closest(".btn-fut-sim-close");
       if (!closeBtn) return;
