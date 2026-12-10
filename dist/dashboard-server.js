@@ -2794,10 +2794,19 @@ export class DashboardServer {
                             }
                             catch { }
                         }
-                        let st = { isSimulated: true, virtualBalanceUsdt: 10, startingBalanceUsdt: 10, defaultMarginPerTrade: 2.5, defaultLeverage: 5, stopLossPct: 0.5, trailingTriggerPct: 1.0 };
+                        let st = { isSimulated: true, virtualBalanceUsdt: 100, startingBalanceUsdt: 100, defaultMarginPerTrade: 5, defaultLeverage: 5, stopLossPct: 0.5, trailingTriggerPct: 1.0 };
                         if (fs.existsSync(futStateF)) {
                             try {
                                 st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                            }
+                            catch { }
+                        }
+                        if ((st.virtualBalanceUsdt || 0) < 1 && openPositions.length === 0) {
+                            st.virtualBalanceUsdt = 100;
+                            st.startingBalanceUsdt = 100;
+                            st.isSimulated = true;
+                            try {
+                                fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
                             }
                             catch { }
                         }
@@ -2855,29 +2864,38 @@ export class DashboardServer {
                             const d2 = await r2.json();
                             return Array.isArray(d2) ? d2 : [];
                         };
-                        // 1. Evaluar consejo de salida si hay posición abierta
+                        // 1. Evaluar TODAS las posiciones abiertas en vivo + consejo de salida
                         let exitAdvice = null;
-                        if (openPositions.length > 0) {
-                            const pos = openPositions[0];
+                        const liveOpenPositions = [];
+                        for (let idx = 0; idx < openPositions.length; idx++) {
+                            const pos = openPositions[idx];
                             const k5 = await fetchKlines(pos.symbol, "5m");
-                            if (k5.length > 0) {
-                                const m5 = calcMetrics(k5);
-                                const curP = m5.cur;
-                                const pctMove = pos.side === "LONG"
-                                    ? (curP - pos.entryPrice) / pos.entryPrice
-                                    : (pos.entryPrice - curP) / pos.entryPrice;
-                                const priceMovePct = pctMove * 100;
-                                const gross = pos.notionalUsdt * pctMove;
-                                const net = gross - pos.notionalUsdt * 0.0005;
-                                const roe = pos.marginUsdt > 0 ? (net / pos.marginUsdt) * 100 : 0;
-                                const openMin = Math.round((Date.now() - pos.openTime) / 60000);
+                            const m5 = k5.length > 0 ? calcMetrics(k5) : { cur: this.prices[pos.symbol] || pos.entryPrice, rsi: 50, cvd: 50, isGreen: true, upperWickRatio: 0, lowerWickRatio: 0 };
+                            const curP = m5.cur > 0 ? m5.cur : pos.entryPrice;
+                            const pctMove = pos.side === "LONG"
+                                ? (curP - pos.entryPrice) / pos.entryPrice
+                                : (pos.entryPrice - curP) / pos.entryPrice;
+                            const priceMovePct = pctMove * 100;
+                            const gross = pos.notionalUsdt * pctMove;
+                            const net = gross - pos.notionalUsdt * 0.0005;
+                            const roe = pos.marginUsdt > 0 ? (net / pos.marginUsdt) * 100 : 0;
+                            const openMin = Math.max(0, Math.round((Date.now() - pos.openTime) / 60000));
+                            liveOpenPositions.push({
+                                ...pos,
+                                curPrice: curP,
+                                priceMovePct: Number(priceMovePct.toFixed(2)),
+                                floatingPnlUsdt: Number(net.toFixed(4)),
+                                floatingRoePct: Number(roe.toFixed(2)),
+                                openMin
+                            });
+                            if (idx === 0) {
                                 let shouldExitNow = false;
                                 let tone = "hold";
-                                let message = `Mantener ${pos.side}: aún en rango sano (${priceMovePct >= 0 ? "+" : ""}${priceMovePct.toFixed(2)}% | RSI 5m ${m5.rsi.toFixed(1)}).`;
+                                let message = `Mantener ${pos.side}: movimiento ${priceMovePct >= 0 ? "+" : ""}${priceMovePct.toFixed(2)}% | ROE ${roe >= 0 ? "+" : ""}${roe.toFixed(2)}% | RSI 5m ${m5.rsi.toFixed(1)}.`;
                                 if (priceMovePct >= 0.45 && ((pos.side === "LONG" && (m5.rsi >= 67 || m5.upperWickRatio >= 0.38 || m5.cvd <= 44)) || (pos.side === "SHORT" && (m5.rsi <= 33 || m5.lowerWickRatio >= 0.38 || m5.cvd >= 56)))) {
                                     shouldExitNow = true;
                                     tone = "take_profit";
-                                    message = `💰 ¡MOMENTO DE COBRAR! Llevas +${priceMovePct.toFixed(2)}% (+$${net.toFixed(3)} USDT) y aparece señal de agotamiento (RSI ${m5.rsi.toFixed(1)} / CVD ${m5.cvd.toFixed(0)}%). Recomendado SALIR YA.`;
+                                    message = `💰 ¡MOMENTO DE COBRAR! Llevas +${priceMovePct.toFixed(2)}% (+$${net.toFixed(3)} USDT / +${roe.toFixed(1)}% ROE) y aparece agotamiento (RSI ${m5.rsi.toFixed(1)}). Recomendado SALIR YA.`;
                                 }
                                 else if (priceMovePct >= 0.75) {
                                     shouldExitNow = true;
@@ -2887,11 +2905,11 @@ export class DashboardServer {
                                 else if (openMin >= 25 && Math.abs(priceMovePct) < 0.25) {
                                     shouldExitNow = true;
                                     tone = "warning";
-                                    message = `⏱️ Lleva ${openMin} min lateral sin despegar (${priceMovePct >= 0 ? "+" : ""}${priceMovePct.toFixed(2)}%). En scalping puedes salir ahora y buscar otro par más claro.`;
+                                    message = `⏱️ Lleva ${openMin} min lateral sin despegar (${priceMovePct >= 0 ? "+" : ""}${priceMovePct.toFixed(2)}%). En scalping puedes salir ahora y buscar otro par.`;
                                 }
                                 else if (priceMovePct <= -0.35 && ((pos.side === "LONG" && m5.cvd <= 40 && !m5.isGreen) || (pos.side === "SHORT" && m5.cvd >= 60 && m5.isGreen))) {
                                     tone = "warning";
-                                    message = `⚠️ Presión en contra (${priceMovePct.toFixed(2)}%, CVD ${m5.cvd.toFixed(0)}%). Puedes esperar tu Stop-Loss automático o cortar ya si ves ruptura.`;
+                                    message = `⚠️ Presión en contra (${priceMovePct.toFixed(2)}%, CVD ${m5.cvd.toFixed(0)}%). Puedes esperar tu Stop-Loss automático o salir voluntariamente ahora.`;
                                 }
                                 exitAdvice = {
                                     positionId: pos.id,
@@ -2958,7 +2976,8 @@ export class DashboardServer {
                         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
                         res.end(JSON.stringify({
                             scannedCount: watchSyms.length,
-                            virtualBalanceUsdt: st.virtualBalanceUsdt || 10,
+                            virtualBalanceUsdt: st.virtualBalanceUsdt || 100,
+                            openPositions: liveOpenPositions,
                             signal: bestSignal,
                             exitAdvice
                         }));
@@ -2992,9 +3011,20 @@ export class DashboardServer {
                             }
                             catch { }
                         }
+                        let posArr = [];
+                        if (fs.existsSync(futPosF)) {
+                            try {
+                                posArr = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
+                            }
+                            catch { }
+                        }
+                        if ((st.virtualBalanceUsdt || 0) < marginUsdt && posArr.length === 0) {
+                            st.virtualBalanceUsdt = Math.max(100, marginUsdt * 4);
+                            st.startingBalanceUsdt = st.virtualBalanceUsdt;
+                        }
                         if ((st.virtualBalanceUsdt || 0) < marginUsdt) {
                             res.writeHead(400, { "Content-Type": "application/json" });
-                            res.end(JSON.stringify({ success: false, error: `Saldo virtual insuficiente ($${(st.virtualBalanceUsdt || 0).toFixed(2)} USDT). Reinicia tu balance de práctica.` }));
+                            res.end(JSON.stringify({ success: false, error: `Saldo virtual insuficiente ($${(st.virtualBalanceUsdt || 0).toFixed(2)} USDT). Cierra una posición o reinicia balance.` }));
                             return;
                         }
                         let curPrice = this.prices[sym] || 0;
@@ -3030,13 +3060,6 @@ export class DashboardServer {
                             status: "OPEN",
                             rationale: `Scalping Manual (${leverage}x | SL -${slPct}% | TP +${tpPct}%)`
                         };
-                        let posArr = [];
-                        if (fs.existsSync(futPosF)) {
-                            try {
-                                posArr = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
-                            }
-                            catch { }
-                        }
                         posArr.push(pos);
                         st.isSimulated = true;
                         st.virtualBalanceUsdt = Number((st.virtualBalanceUsdt - marginUsdt - openFee).toFixed(4));

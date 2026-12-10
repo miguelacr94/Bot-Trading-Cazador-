@@ -4272,7 +4272,12 @@
       const res = await fetch("/api/futures/scalp-radar");
       if (!res.ok) return;
       const d = await res.json();
-      const bal = Number(d.virtualBalanceUsdt || 10).toFixed(2);
+      const bal = Number(d.virtualBalanceUsdt || 100).toFixed(2);
+      if (Array.isArray(d.openPositions)) {
+        window._latestFutPositions = d.openPositions;
+        updateScalpLivePnlBox();
+        if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+      }
 
       // Prioridad 1: Si hay posición abierta, mostrar Monitor de Salida del Tutor ("SALIR YA")
       if (d.exitAdvice) {
@@ -4380,13 +4385,21 @@
             });
             const doRes = await rOpen.json();
             if (rOpen.ok && doRes.success) {
+              if (doRes.position) {
+                window._latestFutPositions = [...(window._latestFutPositions || []), { ...doRes.position, curPrice: doRes.position.entryPrice, priceMovePct: 0, floatingPnlUsdt: 0, floatingRoePct: 0 }];
+                updateScalpLivePnlBox();
+                if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+              }
               if (typeof showToast === "function") showToast(`🚀 ${sig.side} abierto en ${sig.symbol} (Simulador)`);
               tick();
               refreshScalpChart();
               refreshScalpRadar();
             } else {
+              const boxEl = document.getElementById("scalp-live-pnl-content");
+              if (boxEl) boxEl.innerHTML = `<span style="color:#f87171;">⚠️ ${doRes.error || "No se pudo abrir"}</span>`;
               if (typeof showToast === "function") showToast(`⚠️ ${doRes.error || "No se pudo abrir"}`);
               enterBtn.disabled = false;
+              enterBtn.textContent = `🚀 ENTRAR YA (${sig.side} SIMULADO)`;
             }
           };
         }
@@ -4421,35 +4434,44 @@
     if (!symEl || !boxEl) return;
     const sym = symEl.value || "SOLUSDT";
     const positions = window._latestFutPositions || [];
-    const pos = positions.find((p) => p.symbol === sym) || positions[0];
-    if (!pos) {
-      boxEl.innerHTML = `Sin posición abierta en <b>${sym}</b>. Analiza las 4 tarjetas del Tutor abajo y practica con LONG o SHORT.`;
+    if (positions.length === 0) {
+      boxEl.innerHTML = `Sin posición abierta en simulador. Analiza las tarjetas del Tutor y presiona <b>ENTRAR YA</b>, <b>LONG</b> o <b>SHORT</b>.`;
       return;
     }
-    const curP = pos.curPrice || (lastScalpChartData && lastScalpChartData.symbol === pos.symbol ? lastScalpChartData.curPrice : pos.entryPrice);
-    const pctMove = pos.side === "LONG"
-      ? (curP - pos.entryPrice) / pos.entryPrice
-      : (pos.entryPrice - curP) / pos.entryPrice;
-    const liveGross = pos.notionalUsdt * pctMove;
-    const liveNet = liveGross - pos.notionalUsdt * 0.0005;
-    const roe = pos.marginUsdt > 0 ? (liveNet / pos.marginUsdt) * 100 : 0;
-    const isWin = liveNet >= 0;
-    const color = isWin ? "#34d399" : "#f87171";
-    const sign = isWin ? "+" : "";
-    const sideColor = pos.side === "LONG" ? "#34d399" : "#f87171";
-    boxEl.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-        <span><b>${pos.symbol}</b> <b style="color:${sideColor};">${pos.side} ${pos.leverage}x</b> ($${pos.marginUsdt.toFixed(2)} margen)</span>
-        <b style="font-size:14px; color:${color};">${sign}${liveNet.toFixed(3)} USDT (${sign}${roe.toFixed(2)}%)</b>
-      </div>
-      <div style="font-size:11px; color:#94a3b8; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
-        <span>Entrada: <b>$${pos.entryPrice.toFixed(4)}</b></span>
-        <span>Actual: <b>$${curP.toFixed(4)}</b></span>
-        <span style="color:#f87171;">SL: $${pos.stopLossPrice.toFixed(4)}</span>
-        <span style="color:#34d399;">TP: $${pos.trailingTriggerPrice.toFixed(4)}</span>
-      </div>
-      <button type="button" class="btn-fut-sim-close" data-id="${pos.id}" style="width:100%; background:#ef4444; color:#fff; border:none; padding:6px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer;">⚡ Cerrar Operación Ahora (${sign}${liveNet.toFixed(3)} USDT)</button>
-    `;
+    boxEl.innerHTML = positions.map((pos) => {
+      const curP = pos.curPrice || (lastScalpChartData && lastScalpChartData.symbol === pos.symbol ? lastScalpChartData.curPrice : pos.entryPrice);
+      const pctMove = pos.side === "LONG"
+        ? (curP - pos.entryPrice) / pos.entryPrice
+        : (pos.entryPrice - curP) / pos.entryPrice;
+      const priceMovePct = pctMove * 100;
+      const liveGross = pos.notionalUsdt * pctMove;
+      const liveNet = liveGross - pos.notionalUsdt * 0.0005;
+      const roe = pos.marginUsdt > 0 ? (liveNet / pos.marginUsdt) * 100 : 0;
+      const isWin = liveNet >= 0;
+      const color = isWin ? "#34d399" : "#f87171";
+      const sign = isWin ? "+" : "";
+      const pSign = priceMovePct >= 0 ? "+" : "";
+      const sideColor = pos.side === "LONG" ? "#34d399" : "#f87171";
+      return `
+        <div style="border:1px solid ${isWin ? "rgba(16,185,129,0.45)" : "rgba(239,68,68,0.45)"}; background:${isWin ? "rgba(16,185,129,0.08)" : "rgba(239,68,68,0.08)"}; border-radius:8px; padding:8px; margin-bottom:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <span><b>${pos.symbol}</b> <b style="color:${sideColor};">${pos.side} ${pos.leverage}x</b> ($${pos.marginUsdt.toFixed(2)})</span>
+            <b style="font-size:15px; color:${color};">${sign}$${liveNet.toFixed(3)} USDT</b>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700; color:${color}; margin-bottom:5px;">
+            <span>Precio: ${pSign}${priceMovePct.toFixed(2)}%</span>
+            <span>Ganancia ROE: ${sign}${roe.toFixed(2)}%</span>
+          </div>
+          <div style="font-size:10.5px; color:#94a3b8; display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:7px;">
+            <span>Ent: <b>$${pos.entryPrice.toFixed(4)}</b></span>
+            <span>Vivo: <b>$${curP.toFixed(4)}</b></span>
+            <span style="color:#f87171;">SL: $${pos.stopLossPrice.toFixed(4)}</span>
+            <span style="color:#34d399;">TP: $${pos.trailingTriggerPrice.toFixed(4)}</span>
+          </div>
+          <button type="button" class="btn-fut-sim-close" data-id="${pos.id}" style="width:100%; background:${isWin ? "linear-gradient(135deg,#10b981,#059669)" : "#ef4444"}; color:#fff; border:none; padding:7px; border-radius:6px; font-size:11.5px; font-weight:800; cursor:pointer;">⚡ SALIR VOLUNTARIAMENTE (${sign}$${liveNet.toFixed(3)} | ${sign}${roe.toFixed(1)}%)</button>
+        </div>
+      `;
+    }).join("");
   }
 
   function drawScalpCanvas(data) {
@@ -4649,10 +4671,17 @@
         });
         const d = await res.json();
         if (res.ok && d.success) {
+          if (d.position) {
+            window._latestFutPositions = [...(window._latestFutPositions || []), { ...d.position, curPrice: d.position.entryPrice, priceMovePct: 0, floatingPnlUsdt: 0, floatingRoePct: 0 }];
+            updateScalpLivePnlBox();
+            if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+          }
           if (typeof showToast === "function") showToast(`✅ ${side} ${leverage}x abierto en ${symbol} (Simulador)`);
           tick();
-          setTimeout(refreshScalpChart, 300);
+          setTimeout(() => { refreshScalpChart(); refreshScalpRadar(); }, 300);
         } else {
+          const boxEl = document.getElementById("scalp-live-pnl-content");
+          if (boxEl) boxEl.innerHTML = `<span style="color:#f87171;">⚠️ ${d.error || "No se pudo abrir"}</span>`;
           if (typeof showToast === "function") showToast(`⚠️ ${d.error || "No se pudo abrir"}`);
         }
       } catch (e) {
