@@ -949,20 +949,53 @@ export class TrailingMasterBot {
       for (const sym of checkList) {
         const asset = sym.replace("USDT", "");
         
-        // 🛡️ BLINDAJE SUPREMO: Verificar si YA existe cualquier lote o posición viva para esta moneda
-        const alreadyTracked = Array.from(this.activeTrailingPositions.entries()).some(([key, p]) => {
-          const cleanKey = key.split('_')[0];
-          const cleanSym = (p.symbol || "").split('_')[0];
-          return cleanKey === sym || cleanSym === sym || key.startsWith(asset + "_") || cleanKey === asset;
-        });
-        if (alreadyTracked) continue; // Si ya tiene lotes, JAMÁS pisar ni crear huérfanos que mezclen precios
-
         const balObj = acc.data.balances.find((b: any) => b.asset === asset);
         if (!balObj) continue;
         const free = parseFloat(balObj.free || "0");
         const locked = parseFloat(balObj.locked || "0");
         const total = free + locked;
         if (total <= 0) continue;
+
+        // 🛡️ BLINDAJE SUPREMO: Verificar si YA existe cualquier lote o posición viva para esta moneda
+        const matchingEntries = Array.from(this.activeTrailingPositions.entries()).filter(([key, p]) => {
+          const cleanKey = key.split('_')[0];
+          const cleanSym = (p.symbol || "").split('_')[0];
+          return cleanKey === sym || cleanSym === sym || key.startsWith(asset + "_") || cleanKey === asset;
+        });
+        if (matchingEntries.length > 0) {
+          // Reconciliación de saldo real: si Binance tiene significativamente más tokens que la suma en memoria (>20% y >=$5), actualizar qty para que el Dashboard cuadre al centavo
+          const trackedTotalQty = matchingEntries.reduce((accQ, [, p]) => accQ + (p.qty || 0), 0);
+          if (matchingEntries.length === 1 && total > trackedTotalQty * 1.20) {
+            try {
+              const ticker = await this.client.tickerPrice(sym);
+              const curP = parseFloat(ticker.data.price);
+              if ((total - trackedTotalQty) * curP >= 5) {
+                const [, pos] = matchingEntries[0];
+                // Recalcular costo real sin bajar nunca buyPrice por debajo del costo real
+                let reconciledBuy = pos.buyPrice;
+                try {
+                  const tradesRes = await this.client.myTrades(sym, { limit: 20, recvWindow: 60000 });
+                  const buyTrades = (tradesRes.data || []).filter((t: any) => t.isBuyer);
+                  let cov = 0, wCost = 0;
+                  for (let i = buyTrades.length - 1; i >= 0 && cov < total * 0.99; i--) {
+                    const tQty = parseFloat(buyTrades[i].qty);
+                    const tP = parseFloat(buyTrades[i].price);
+                    const use = Math.min(tQty, total - cov);
+                    cov += use;
+                    wCost += use * tP;
+                  }
+                  if (cov > 0) reconciledBuy = Math.max(pos.buyPrice, wCost / cov);
+                } catch {}
+                pos.qty = total;
+                pos.buyPrice = reconciledBuy;
+                pos.investedUsdt = total * reconciledBuy;
+                this.saveTrailingPositions();
+                console.log(`🔄 [RECONCILIACIÓN SALDO REAL: ${sym}] Ajustado de ${trackedTotalQty.toFixed(4)} → ${total.toFixed(4)} ${asset} (compra $${fmtPrice(reconciledBuy)} | invertido $${pos.investedUsdt.toFixed(2)} USDT).`);
+              }
+            } catch {}
+          }
+          continue;
+        }
 
         let curPrice = 0;
         try {
