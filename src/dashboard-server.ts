@@ -2696,6 +2696,355 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
         return;
       }
 
+      if (
+        parsedUrl.pathname === "/api/futures/scalp-chart" &&
+        req.method === "GET"
+      ) {
+        (async () => {
+          try {
+            const sym = String(parsedUrl.searchParams.get("symbol") || "BTCUSDT").trim().toUpperCase();
+            const interval = ["1m", "5m", "15m"].includes(String(parsedUrl.searchParams.get("interval") || "5m"))
+              ? String(parsedUrl.searchParams.get("interval") || "5m")
+              : "5m";
+
+            let rawKlines: any[] = [];
+            try {
+              const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${interval}&limit=60`);
+              const d = await r.json();
+              if (Array.isArray(d)) rawKlines = d;
+            } catch {}
+            if (rawKlines.length === 0) {
+              const r2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${interval}&limit=60`);
+              const d2 = await r2.json();
+              if (Array.isArray(d2)) rawKlines = d2;
+            }
+
+            const candles = rawKlines.map((k: any) => ({
+              t: Number(k[0]),
+              o: parseFloat(k[1]),
+              h: parseFloat(k[2]),
+              l: parseFloat(k[3]),
+              c: parseFloat(k[4]),
+              volQuote: parseFloat(k[7] || "0"),
+              buyQuote: parseFloat(k[10] || "0")
+            }));
+
+            const closes = candles.map((c) => c.c);
+            const curPrice = closes.length > 0 ? closes[closes.length - 1] : 0;
+
+            // Calcular EMA20 serie
+            const kEma = 2 / 21;
+            const ema20Series: number[] = [];
+            for (let i = 0; i < closes.length; i++) {
+              if (i === 0) ema20Series.push(closes[0]);
+              else ema20Series.push(closes[i] * kEma + ema20Series[i - 1] * (1 - kEma));
+            }
+            const ema20 = ema20Series.length > 0 ? ema20Series[ema20Series.length - 1] : curPrice;
+
+            // Calcular RSI(14)
+            let rsi14 = 50;
+            if (closes.length >= 15) {
+              let gains = 0, losses = 0;
+              for (let i = closes.length - 14; i < closes.length; i++) {
+                const diff = closes[i] - closes[i - 1];
+                if (diff > 0) gains += diff;
+                else losses -= diff;
+              }
+              const rs = losses === 0 ? 100 : gains / losses;
+              rsi14 = 100 - 100 / (1 + rs);
+            }
+
+            // Calcular CVD últimas 3 velas
+            const last3 = candles.slice(-3);
+            const totQ = last3.reduce((a, b) => a + b.volQuote, 0);
+            const buyQ = last3.reduce((a, b) => a + b.buyQuote, 0);
+            const cvdPct = totQ > 0 ? (buyQ / totQ) * 100 : 50;
+
+            const emaDiffPct = ema20 > 0 ? ((curPrice - ema20) / ema20) * 100 : 0;
+            const lastCandle = candles[candles.length - 1];
+            const isGreen = lastCandle ? lastCandle.c >= lastCandle.o : false;
+
+            // Evaluar auto-cierre por SL/TP en posiciones simuladas abiertas
+            const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
+            const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
+            const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
+            if (fs.existsSync(futPosF) && curPrice > 0) {
+              try {
+                const posArr: any[] = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
+                const remaining: any[] = [];
+                const newlyClosed: any[] = [];
+                for (const pos of posArr) {
+                  if (pos.symbol === sym && pos.status === "OPEN") {
+                    const hitSl = pos.side === "LONG" ? curPrice <= pos.stopLossPrice : curPrice >= pos.stopLossPrice;
+                    const tpPrice = pos.trailingTriggerPrice || 0;
+                    const hitTp = tpPrice > 0 && (pos.side === "LONG" ? curPrice >= tpPrice : curPrice <= tpPrice);
+                    if (hitSl || hitTp) {
+                      const pctMove = pos.side === "LONG"
+                        ? (curPrice - pos.entryPrice) / pos.entryPrice
+                        : (pos.entryPrice - curPrice) / pos.entryPrice;
+                      const grossPnl = pos.notionalUsdt * pctMove;
+                      const exitFee = pos.notionalUsdt * 0.0005;
+                      const netPnl = grossPnl - exitFee;
+                      const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
+                      newlyClosed.push({
+                        id: pos.id,
+                        symbol: pos.symbol,
+                        side: pos.side,
+                        entryPrice: pos.entryPrice,
+                        exitPrice: curPrice,
+                        marginUsdt: pos.marginUsdt,
+                        leverage: pos.leverage,
+                        notionalUsdt: pos.notionalUsdt,
+                        openTime: pos.openTime,
+                        closeTime: Date.now(),
+                        durationMin: Math.max(1, Math.round((Date.now() - pos.openTime) / 60000)),
+                        exitReason: hitTp ? "TRAILING_TP" : "STOP_LOSS",
+                        grossPnlUsdt: Number(grossPnl.toFixed(4)),
+                        feesUsdt: Number((exitFee * 2).toFixed(4)),
+                        netPnlUsdt: Number(netPnl.toFixed(4)),
+                        roePct: Number(roePct.toFixed(2))
+                      });
+                      continue;
+                    }
+                  }
+                  remaining.push(pos);
+                }
+                if (newlyClosed.length > 0) {
+                  fs.writeFileSync(futPosF, JSON.stringify(remaining, null, 2), "utf-8");
+                  let st: any = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10 };
+                  if (fs.existsSync(futStateF)) st = JSON.parse(fs.readFileSync(futStateF, "utf-8"));
+                  for (const c of newlyClosed) {
+                    st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt || 10) + c.marginUsdt + c.netPnlUsdt).toFixed(4));
+                  }
+                  fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
+                  let tr: any[] = [];
+                  if (fs.existsSync(futTradesF)) tr = JSON.parse(fs.readFileSync(futTradesF, "utf-8"));
+                  tr.push(...newlyClosed);
+                  fs.writeFileSync(futTradesF, JSON.stringify(tr, null, 2), "utf-8");
+                }
+              } catch {}
+            }
+
+            // Mensajes educativos contextuales en tiempo real
+            const emaHint = emaDiffPct > 0.12
+              ? `🟢 Alcista (+${emaDiffPct.toFixed(2)}% sobre EMA20): la tendencia corta sube. Prioriza LONGs cuando el precio descanse cerca de la línea dorada (EMA20).`
+              : (emaDiffPct < -0.12
+                ? `🔴 Bajista (${emaDiffPct.toFixed(2)}% bajo EMA20): la presión cae. Prioriza SHORTs cuando rebote hacia la línea dorada sin poder cruzarla.`
+                : `🟡 Lateral pegado a EMA20 (${emaDiffPct.toFixed(2)}%): zona de indecisión. Espera que cierre una vela clara arriba o abajo antes de entrar.`);
+
+            const rsiHint = rsi14 >= 68
+              ? `🔥 RSI ${rsi14.toFixed(1)} (Sobrecompra): el precio se estiró demasiado arriba. NO abras LONG aquí; vigila si cierra vela roja para posible SHORT.`
+              : (rsi14 <= 32
+                ? `💎 RSI ${rsi14.toFixed(1)} (Sobreventa): caída agotada. NO abras SHORT aquí; espera vela verde de giro para buscar un LONG.`
+                : `⚖️ RSI ${rsi14.toFixed(1)} (Zona neutral): hay espacio sano para moverse en dirección de la tendencia sin estar sobreextendido.`);
+
+            const cvdHint = cvdPct >= 56
+              ? `💪 Compradores dominan (${cvdPct.toFixed(0)}%): entra dinero real comprando al mercado (respalda entradas LONG).`
+              : (cvdPct <= 44
+                ? `📉 Vendedores dominan (${(100 - cvdPct).toFixed(0)}% ventas): presión vendedora activa (respalda SHORT o esperar para LONG).`
+                : `🤝 Flujo equilibrado (${cvdPct.toFixed(0)}% compras): aún no hay explosión clara de volumen.`);
+
+            let tutorVerdict = "⏳ Esperar confirmación: sin señal limpia todavía.";
+            let verdictTone = "neutral";
+            if (emaDiffPct > 0.05 && rsi14 >= 38 && rsi14 <= 60 && isGreen && cvdPct >= 54) {
+              tutorVerdict = "🟢 SEÑAL DE LONG (Pullback alcista): Precio > EMA20 + RSI sano + vela verde con compras reales. Buen punto para practicar LONG con SL corto.";
+              verdictTone = "bull";
+            } else if (emaDiffPct < -0.05 && rsi14 >= 40 && rsi14 <= 62 && !isGreen && cvdPct <= 46) {
+              tutorVerdict = "🔴 SEÑAL DE SHORT (Rechazo bajista): Precio < EMA20 + RSI sano + vela roja con ventas reales. Buen punto para practicar SHORT con SL corto.";
+              verdictTone = "bear";
+            } else if (rsi14 >= 70 && !isGreen) {
+              tutorVerdict = "⚠️ POSIBLE SHORT CONTRA-TENDENCIA: Sobrecompra extrema + vela roja de rechazo. Solo con SL muy pegado arriba del pico.";
+              verdictTone = "bear";
+            } else if (rsi14 <= 30 && isGreen) {
+              tutorVerdict = "💎 POSIBLE LONG DE REBOTE: Sobreventa extrema + primera vela verde. Entra con SL debajo del mínimo de la vela.";
+              verdictTone = "bull";
+            }
+
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({
+              symbol: sym,
+              interval,
+              curPrice,
+              ema20,
+              ema20Series,
+              rsi14: Number(rsi14.toFixed(1)),
+              cvdPct: Number(cvdPct.toFixed(1)),
+              emaDiffPct: Number(emaDiffPct.toFixed(2)),
+              candles,
+              hints: { emaHint, rsiHint, cvdHint, tutorVerdict, verdictTone }
+            }));
+          } catch (e: any) {
+            res.writeHead(500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: e.message }));
+          }
+        })();
+        return;
+      }
+
+      if (
+        parsedUrl.pathname === "/api/futures/sim-manual-open" &&
+        req.method === "POST"
+      ) {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", async () => {
+          try {
+            const data = JSON.parse(body || "{}");
+            const sym = String(data.symbol || "BTCUSDT").trim().toUpperCase();
+            const side: "LONG" | "SHORT" = data.side === "SHORT" ? "SHORT" : "LONG";
+            const marginUsdt = Math.max(1, Math.min(500, parseFloat(data.marginUsdt || "2.5") || 2.5));
+            const leverage = Math.max(1, Math.min(20, parseInt(data.leverage || "5", 10) || 5));
+            const slPct = Math.max(0.2, Math.min(10, parseFloat(data.slPct || "0.5") || 0.5));
+            const tpPct = Math.max(0.3, Math.min(25, parseFloat(data.tpPct || "1.0") || 1.0));
+
+            const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
+            const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
+            let st: any = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10, maxActivePositions: 3, defaultMarginPerTrade: marginUsdt, defaultLeverage: leverage, stopLossPct: slPct, trailingTriggerPct: tpPct, trailingCallbackPct: 0.25, lastScanTime: Date.now() };
+            if (fs.existsSync(futStateF)) {
+              try { st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) }; } catch {}
+            }
+            if ((st.virtualBalanceUsdt || 0) < marginUsdt) {
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ success: false, error: `Saldo virtual insuficiente ($${(st.virtualBalanceUsdt || 0).toFixed(2)} USDT). Reinicia tu balance de práctica.` }));
+              return;
+            }
+
+            let curPrice = this.prices[sym] || 0;
+            if (curPrice <= 0) {
+              const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/price?symbol=${sym}`);
+              const d = await r.json();
+              curPrice = parseFloat(d.price || "0");
+            }
+            if (curPrice <= 0) throw new Error("No se pudo obtener precio en vivo.");
+
+            const notional = marginUsdt * leverage;
+            const openFee = notional * 0.0004;
+            const stopLossPrice = side === "LONG" ? curPrice * (1 - slPct / 100) : curPrice * (1 + slPct / 100);
+            const tpPrice = side === "LONG" ? curPrice * (1 + tpPct / 100) : curPrice * (1 - tpPct / 100);
+
+            const pos = {
+              id: `sim_manual_${sym}_${Date.now()}`,
+              symbol: sym,
+              side,
+              entryPrice: curPrice,
+              marginUsdt,
+              leverage,
+              notionalUsdt: notional,
+              contracts: notional / curPrice,
+              stopLossPrice,
+              stopLossPct: slPct,
+              trailingTriggerPrice: tpPrice,
+              trailingTriggerPct: tpPct,
+              trailingCallbackPct: 0.25,
+              trailingActive: false,
+              peakPrice: curPrice,
+              trailingStopPrice: null,
+              openTime: Date.now(),
+              status: "OPEN",
+              rationale: `Scalping Manual (${leverage}x | SL -${slPct}% | TP +${tpPct}%)`
+            };
+
+            let posArr: any[] = [];
+            if (fs.existsSync(futPosF)) {
+              try { posArr = JSON.parse(fs.readFileSync(futPosF, "utf-8")); } catch {}
+            }
+            posArr.push(pos);
+            st.isSimulated = true;
+            st.virtualBalanceUsdt = Number((st.virtualBalanceUsdt - marginUsdt - openFee).toFixed(4));
+            fs.writeFileSync(futPosF, JSON.stringify(posArr, null, 2), "utf-8");
+            fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
+
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ success: true, position: pos, virtualBalanceUsdt: st.virtualBalanceUsdt }));
+          } catch (e: any) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ success: false, error: e.message }));
+          }
+        });
+        return;
+      }
+
+      if (
+        parsedUrl.pathname === "/api/futures/sim-manual-close" &&
+        req.method === "POST"
+      ) {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", async () => {
+          try {
+            const data = JSON.parse(body || "{}");
+            const posId = String(data.id || "").trim();
+            const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
+            const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
+            const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
+
+            let posArr: any[] = [];
+            if (fs.existsSync(futPosF)) posArr = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
+            const idx = posArr.findIndex((p) => p.id === posId || p.symbol === posId);
+            if (idx === -1) {
+              res.writeHead(404, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ success: false, error: "Posición no encontrada." }));
+              return;
+            }
+            const pos = posArr[idx];
+            let curPrice = this.prices[pos.symbol] || 0;
+            try {
+              const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/price?symbol=${pos.symbol}`);
+              const d = await r.json();
+              if (parseFloat(d.price || "0") > 0) curPrice = parseFloat(d.price);
+            } catch {}
+            if (curPrice <= 0) curPrice = pos.entryPrice;
+
+            const pctMove = pos.side === "LONG"
+              ? (curPrice - pos.entryPrice) / pos.entryPrice
+              : (pos.entryPrice - curPrice) / pos.entryPrice;
+            const grossPnl = pos.notionalUsdt * pctMove;
+            const exitFee = pos.notionalUsdt * 0.0005;
+            const netPnl = grossPnl - exitFee;
+            const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
+
+            const closedTrade = {
+              id: pos.id,
+              symbol: pos.symbol,
+              side: pos.side,
+              entryPrice: pos.entryPrice,
+              exitPrice: curPrice,
+              marginUsdt: pos.marginUsdt,
+              leverage: pos.leverage,
+              notionalUsdt: pos.notionalUsdt,
+              openTime: pos.openTime,
+              closeTime: Date.now(),
+              durationMin: Math.max(1, Math.round((Date.now() - pos.openTime) / 60000)),
+              exitReason: netPnl >= 0 ? "TRAILING_TP" : "STOP_LOSS",
+              grossPnlUsdt: Number(grossPnl.toFixed(4)),
+              feesUsdt: Number((exitFee * 2).toFixed(4)),
+              netPnlUsdt: Number(netPnl.toFixed(4)),
+              roePct: Number(roePct.toFixed(2))
+            };
+
+            posArr.splice(idx, 1);
+            fs.writeFileSync(futPosF, JSON.stringify(posArr, null, 2), "utf-8");
+
+            let st: any = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10 };
+            if (fs.existsSync(futStateF)) st = JSON.parse(fs.readFileSync(futStateF, "utf-8"));
+            st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt || 0) + pos.marginUsdt + netPnl).toFixed(4));
+            fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
+
+            let tr: any[] = [];
+            if (fs.existsSync(futTradesF)) tr = JSON.parse(fs.readFileSync(futTradesF, "utf-8"));
+            tr.push(closedTrade);
+            fs.writeFileSync(futTradesF, JSON.stringify(tr, null, 2), "utf-8");
+
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ success: true, closedTrade, virtualBalanceUsdt: st.virtualBalanceUsdt }));
+          } catch (e: any) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ success: false, error: e.message }));
+          }
+        });
+        return;
+      }
+
       if (parsedUrl.pathname === "/api/strategies/toggle" &&
         req.method === "POST"
       ) {

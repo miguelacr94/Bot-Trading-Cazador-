@@ -4297,6 +4297,102 @@
         </div>
       </div>
 
+      <!-- 🎯 SALA DE ENTRENAMIENTO SCALPING MANUAL (GRÁFICO EN VIVO + TUTOR + SIMULADOR) -->
+      <div id="scalp-trainer-panel" style="margin-top:18px; background:linear-gradient(135deg, rgba(15,23,42,0.96), rgba(30,27,75,0.88)); border:1px solid rgba(56,189,248,0.38); border-radius:12px; padding:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; border-bottom:1px solid rgba(255,255,255,0.08); padding-bottom:10px;">
+          <div>
+            <strong style="color:#f8fafc; font-size:15px;">🎯 Sala de Entrenamiento Scalping Manual (100% Simulador Paper)</strong>
+            <span style="display:block; font-size:11px; color:#94a3b8; margin-top:2px;">Gráfico de velas en vivo con EMA20, tutor educativo automático y PnL en tiempo real ($0 riesgo real).</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <select id="scalp-symbol" style="background:#0f172a; border:1px solid #38bdf8; color:#f8fafc; font-weight:700; font-size:12px; padding:6px 10px; border-radius:6px;">
+              <option value="BTCUSDT">BTCUSDT</option>
+              <option value="SOLUSDT" selected>SOLUSDT</option>
+              <option value="ETHUSDT">ETHUSDT</option>
+              <option value="XRPUSDT">XRPUSDT</option>
+              <option value="BNBUSDT">BNBUSDT</option>
+              <option value="DOGEUSDT">DOGEUSDT</option>
+            </select>
+            <div style="display:inline-flex; border:1px solid rgba(255,255,255,0.18); border-radius:6px; overflow:hidden;">
+              <button type="button" class="scalp-tf-btn" data-tf="1m" style="background:transparent; color:#94a3b8; border:none; padding:6px 10px; font-size:11px; font-weight:700; cursor:pointer;">1m</button>
+              <button type="button" class="scalp-tf-btn active" data-tf="5m" style="background:#0284c7; color:#fff; border:none; padding:6px 10px; font-size:11px; font-weight:700; cursor:pointer;">5m</button>
+              <button type="button" class="scalp-tf-btn" data-tf="15m" style="background:transparent; color:#94a3b8; border:none; padding:6px 10px; font-size:11px; font-weight:700; cursor:pointer;">15m</button>
+            </div>
+            <span id="scalp-live-price" style="font-size:13px; font-weight:800; color:#38bdf8; background:rgba(56,189,248,0.12); padding:5px 10px; border-radius:6px;">$—</span>
+          </div>
+        </div>
+
+        <!-- Gráfico de Velas en Vivo + Consola de Orden -->
+        <div style="display:grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap:14px; align-items:stretch;">
+          <div style="background:rgba(9,13,24,0.85); border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px; position:relative;">
+            <div style="display:flex; justify-content:space-between; font-size:11px; color:#94a3b8; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
+              <span>🕯️ Velas en vivo · <span style="color:#f59e0b;">━━ EMA 20</span> · <span style="color:#38bdf8;">-- Entrada</span> · <span style="color:#f87171;">-- SL</span> · <span style="color:#34d399;">-- TP</span></span>
+              <span id="scalp-chart-status">Actualizando cada 3s…</span>
+            </div>
+            <canvas id="scalp-chart-canvas" style="width:100%; height:260px; display:block;"></canvas>
+          </div>
+
+          <!-- Consola de Entrada Manual + PnL Vivo -->
+          <div style="background:rgba(15,23,42,0.88); border:1px solid rgba(255,255,255,0.1); border-radius:10px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+            <div>
+              <div style="font-size:12px; font-weight:700; color:#e2e8f0; margin-bottom:8px;">⚡ Orden Manual en Simulador</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+                <div>
+                  <label style="font-size:10px; color:#94a3b8; display:block;">Margen (USDT)</label>
+                  <input type="number" id="scalp-margin" value="2.5" min="1" max="500" step="0.5" style="width:100%; background:#090d18; border:1px solid #34d399; color:#34d399; font-weight:700; padding:6px; border-radius:6px; font-size:12px;">
+                </div>
+                <div>
+                  <label style="font-size:10px; color:#94a3b8; display:block;">Apalancamiento</label>
+                  <select id="scalp-lev" style="width:100%; background:#090d18; border:1px solid #a78bfa; color:#c4b5fd; font-weight:700; padding:6px; border-radius:6px; font-size:12px;">
+                    <option value="2">2x (Suave)</option>
+                    <option value="3">3x (Seguro)</option>
+                    <option value="5" selected>5x (Scalping)</option>
+                    <option value="10">10x (Alto riesgo)</option>
+                  </select>
+                </div>
+                <div>
+                  <label style="font-size:10px; color:#f87171; display:block;">Stop-Loss (%)</label>
+                  <input type="number" id="scalp-sl" value="0.5" min="0.2" max="10" step="0.1" style="width:100%; background:#090d18; border:1px solid #f87171; color:#f87171; font-weight:700; padding:6px; border-radius:6px; font-size:12px;">
+                </div>
+                <div>
+                  <label style="font-size:10px; color:#34d399; display:block;">Take-Profit (%)</label>
+                  <input type="number" id="scalp-tp" value="1.0" min="0.3" max="20" step="0.1" style="width:100%; background:#090d18; border:1px solid #34d399; color:#34d399; font-weight:700; padding:6px; border-radius:6px; font-size:12px;">
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <button id="scalp-btn-long" type="button" style="background:linear-gradient(135deg,#10b981,#059669); color:#fff; border:none; padding:9px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">🟢 Abrir LONG</button>
+                <button id="scalp-btn-short" type="button" style="background:linear-gradient(135deg,#ef4444,#dc2626); color:#fff; border:none; padding:9px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">🔴 Abrir SHORT</button>
+              </div>
+            </div>
+
+            <!-- Tarjeta de PnL en Tiempo Real -->
+            <div id="scalp-live-pnl-box" style="background:rgba(2,6,23,0.75); border:1px solid rgba(255,255,255,0.1); border-radius:8px; padding:10px;">
+              <div style="font-size:11px; font-weight:700; color:#94a3b8; margin-bottom:4px;">📊 Tu Operación en Tiempo Real</div>
+              <div id="scalp-live-pnl-content" style="font-size:12px; color:#cbd5e1;">Sin posición abierta en este par. Elige LONG o SHORT cuando el Tutor dé señal.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel Educativo del Tutor en Vivo (Explica cada indicador en su punto actual) -->
+        <div style="margin-top:12px; display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+          <div style="background:rgba(15,23,42,0.85); border:1px solid rgba(245,158,11,0.3); border-radius:8px; padding:10px;">
+            <div style="font-size:11px; font-weight:800; color:#fbbf24; margin-bottom:4px;">📈 Tendencia (Precio vs EMA 20)</div>
+            <div id="scalp-hint-ema" style="font-size:11px; color:#e2e8f0; line-height:1.4;">Analizando tendencia…</div>
+          </div>
+          <div style="background:rgba(15,23,42,0.85); border:1px solid rgba(167,139,250,0.3); border-radius:8px; padding:10px;">
+            <div style="font-size:11px; font-weight:800; color:#c4b5fd; margin-bottom:4px;">⚡ RSI (14) — Fuerza / Agotamiento</div>
+            <div id="scalp-hint-rsi" style="font-size:11px; color:#e2e8f0; line-height:1.4;">Calculando RSI…</div>
+          </div>
+          <div style="background:rgba(15,23,42,0.85); border:1px solid rgba(56,189,248,0.3); border-radius:8px; padding:10px;">
+            <div style="font-size:11px; font-weight:800; color:#38bdf8; margin-bottom:4px;">🌊 Flujo Real (CVD Compras)</div>
+            <div id="scalp-hint-cvd" style="font-size:11px; color:#e2e8f0; line-height:1.4;">Midiendo compras vs ventas…</div>
+          </div>
+          <div id="scalp-verdict-card" style="background:rgba(15,23,42,0.9); border:1px solid rgba(16,185,129,0.4); border-radius:8px; padding:10px;">
+            <div style="font-size:11px; font-weight:800; color:#34d399; margin-bottom:4px;">🎓 Veredicto del Tutor Ahora</div>
+            <div id="scalp-hint-verdict" style="font-size:11px; color:#f8fafc; font-weight:600; line-height:1.4;">Esperando datos…</div>
+          </div>
+        </div>
+      </div>
 
       <!-- 1. Tabla de Posiciones Vivas de Futuros -->
       <div style="margin-top:18px;">

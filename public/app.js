@@ -2532,6 +2532,9 @@
     const wrEl = document.getElementById("fut-dev-winrate");
     if (wrEl) wrEl.textContent = (stats.winRate || "0.0") + "% (" + (stats.wins || 0) + "W / " + (stats.losses || 0) + "L)";
 
+    window._latestFutPositions = fut.positions || [];
+    updateScalpLivePnlBox();
+
     // B. Posiciones Vivas
     const posTbody = document.getElementById("fut-dev-positions-tbody");
     const posBadge = document.getElementById("fut-dev-pos-badge");
@@ -2562,7 +2565,7 @@
             <td style="color:#f87171;">${p.stopLossPrice.toFixed(4)}</td>
             <td style="color:#34d399;">${p.trailingTriggerPrice.toFixed(4)}</td>
             <td><b style="color:${pnlColor};">${fPnlStr} USDT (${fRoeStr}%)</b></td>
-            <td style="font-size:11px; color:var(--text-muted);">${p.rationale || "Señal Cuantitativa"}</td>
+            <td style="font-size:11px; color:var(--text-muted);">${p.rationale || "Señal Cuantitativa"} ${st.isSimulated !== false ? `<button type="button" class="btn-fut-sim-close" data-id="${p.id}" style="margin-left:6px; background:#ef4444; color:#fff; border:none; border-radius:4px; padding:2px 7px; font-size:10px; font-weight:700; cursor:pointer;">⚡ Cerrar</button>` : ""}</td>
           </tr>`;
         }).join("");
       }
@@ -4234,6 +4237,291 @@
     }, 25000);
   }
 
+  // ---------- SALA DE ENTRENAMIENTO SCALPING MANUAL + GRÁFICO EN VIVO ----------
+  let scalpChartTimer = null;
+  let lastScalpChartData = null;
+
+  function updateScalpLivePnlBox() {
+    const symEl = document.getElementById("scalp-symbol");
+    const boxEl = document.getElementById("scalp-live-pnl-content");
+    if (!symEl || !boxEl) return;
+    const sym = symEl.value || "SOLUSDT";
+    const positions = window._latestFutPositions || [];
+    const pos = positions.find((p) => p.symbol === sym) || positions[0];
+    if (!pos) {
+      boxEl.innerHTML = `Sin posición abierta en <b>${sym}</b>. Analiza las 4 tarjetas del Tutor abajo y practica con LONG o SHORT.`;
+      return;
+    }
+    const curP = pos.curPrice || (lastScalpChartData && lastScalpChartData.symbol === pos.symbol ? lastScalpChartData.curPrice : pos.entryPrice);
+    const pctMove = pos.side === "LONG"
+      ? (curP - pos.entryPrice) / pos.entryPrice
+      : (pos.entryPrice - curP) / pos.entryPrice;
+    const liveGross = pos.notionalUsdt * pctMove;
+    const liveNet = liveGross - pos.notionalUsdt * 0.0005;
+    const roe = pos.marginUsdt > 0 ? (liveNet / pos.marginUsdt) * 100 : 0;
+    const isWin = liveNet >= 0;
+    const color = isWin ? "#34d399" : "#f87171";
+    const sign = isWin ? "+" : "";
+    const sideColor = pos.side === "LONG" ? "#34d399" : "#f87171";
+    boxEl.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+        <span><b>${pos.symbol}</b> <b style="color:${sideColor};">${pos.side} ${pos.leverage}x</b> ($${pos.marginUsdt.toFixed(2)} margen)</span>
+        <b style="font-size:14px; color:${color};">${sign}${liveNet.toFixed(3)} USDT (${sign}${roe.toFixed(2)}%)</b>
+      </div>
+      <div style="font-size:11px; color:#94a3b8; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+        <span>Entrada: <b>$${pos.entryPrice.toFixed(4)}</b></span>
+        <span>Actual: <b>$${curP.toFixed(4)}</b></span>
+        <span style="color:#f87171;">SL: $${pos.stopLossPrice.toFixed(4)}</span>
+        <span style="color:#34d399;">TP: $${pos.trailingTriggerPrice.toFixed(4)}</span>
+      </div>
+      <button type="button" class="btn-fut-sim-close" data-id="${pos.id}" style="width:100%; background:#ef4444; color:#fff; border:none; padding:6px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer;">⚡ Cerrar Operación Ahora (${sign}${liveNet.toFixed(3)} USDT)</button>
+    `;
+  }
+
+  function drawScalpCanvas(data) {
+    const canvas = document.getElementById("scalp-chart-canvas");
+    if (!canvas || !data || !Array.isArray(data.candles) || data.candles.length === 0) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 50) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(260 * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+
+    const W = rect.width;
+    const H = 260;
+    const padL = 8, padR = 64, padT = 12, padB = 22;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    ctx.clearRect(0, 0, W, H);
+    const candles = data.candles;
+    const emaSeries = data.ema20Series || [];
+
+    const positions = window._latestFutPositions || [];
+    const activePos = positions.find((p) => p.symbol === data.symbol);
+
+    let minP = Infinity, maxP = -Infinity;
+    for (const c of candles) {
+      if (c.l < minP) minP = c.l;
+      if (c.h > maxP) maxP = c.h;
+    }
+    for (const e of emaSeries) {
+      if (e < minP) minP = e;
+      if (e > maxP) maxP = e;
+    }
+    if (activePos) {
+      minP = Math.min(minP, activePos.stopLossPrice, activePos.trailingTriggerPrice, activePos.entryPrice);
+      maxP = Math.max(maxP, activePos.stopLossPrice, activePos.trailingTriggerPrice, activePos.entryPrice);
+    }
+    const span = maxP - minP || maxP * 0.01 || 1;
+    minP -= span * 0.08;
+    maxP += span * 0.08;
+    const yOf = (price) => padT + ((maxP - price) / (maxP - minP)) * plotH;
+
+    // Grid horizontal
+    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.lineWidth = 1;
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "10px system-ui, sans-serif";
+    for (let i = 0; i <= 4; i++) {
+      const pVal = minP + ((maxP - minP) * i) / 4;
+      const y = yOf(pVal);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      const dec = pVal < 1 ? 4 : (pVal < 100 ? 3 : 2);
+      ctx.fillText(pVal.toFixed(dec), W - padR + 5, y + 3);
+    }
+
+    // Velas
+    const step = plotW / candles.length;
+    const bodyW = Math.max(2, step * 0.62);
+    candles.forEach((c, idx) => {
+      const cx = padL + idx * step + step / 2;
+      const isUp = c.c >= c.o;
+      const col = isUp ? "#10b981" : "#ef4444";
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, yOf(c.h));
+      ctx.lineTo(cx, yOf(c.l));
+      ctx.stroke();
+      const yO = yOf(c.o);
+      const yC = yOf(c.c);
+      const top = Math.min(yO, yC);
+      const h = Math.max(1.5, Math.abs(yO - yC));
+      ctx.fillRect(cx - bodyW / 2, top, bodyW, h);
+    });
+
+    // Línea EMA20
+    if (emaSeries.length === candles.length) {
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      emaSeries.forEach((val, idx) => {
+        const cx = padL + idx * step + step / 2;
+        const cy = yOf(val);
+        if (idx === 0) ctx.moveTo(cx, cy);
+        else ctx.lineTo(cx, cy);
+      });
+      ctx.stroke();
+    }
+
+    const drawHLine = (price, color, label) => {
+      const y = yOf(price);
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = color;
+      ctx.fillText(label, padL + 4, Math.max(padT + 10, y - 3));
+    };
+
+    if (activePos) {
+      drawHLine(activePos.entryPrice, "#38bdf8", `Entrada $${activePos.entryPrice.toFixed(3)}`);
+      drawHLine(activePos.stopLossPrice, "#f87171", `SL $${activePos.stopLossPrice.toFixed(3)}`);
+      drawHLine(activePos.trailingTriggerPrice, "#34d399", `TP $${activePos.trailingTriggerPrice.toFixed(3)}`);
+    } else if (data.curPrice > 0) {
+      drawHLine(data.curPrice, "#38bdf8", `Ahora $${data.curPrice.toFixed(data.curPrice < 1 ? 4 : 2)}`);
+    }
+
+    // Hora inicio / fin
+    const fmtT = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    ctx.fillStyle = "#64748b";
+    ctx.fillText(fmtT(candles[0].t), padL, H - 5);
+    ctx.fillText(fmtT(candles[candles.length - 1].t), W - padR - 36, H - 5);
+  }
+
+  async function refreshScalpChart() {
+    const symEl = document.getElementById("scalp-symbol");
+    if (!symEl) return;
+    const sym = symEl.value || "SOLUSDT";
+    const activeTfBtn = document.querySelector(".scalp-tf-btn.active");
+    const interval = activeTfBtn ? activeTfBtn.dataset.tf : "5m";
+    try {
+      const res = await fetch(`/api/futures/scalp-chart?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(interval)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      lastScalpChartData = data;
+      const pEl = document.getElementById("scalp-live-price");
+      if (pEl && data.curPrice) {
+        pEl.textContent = "$" + data.curPrice.toFixed(data.curPrice < 1 ? 4 : 2);
+      }
+      const stEl = document.getElementById("scalp-chart-status");
+      if (stEl) stEl.textContent = `Actualizado ${new Date().toLocaleTimeString()}`;
+
+      if (data.hints) {
+        const emaEl = document.getElementById("scalp-hint-ema");
+        const rsiEl = document.getElementById("scalp-hint-rsi");
+        const cvdEl = document.getElementById("scalp-hint-cvd");
+        const verEl = document.getElementById("scalp-hint-verdict");
+        const verCard = document.getElementById("scalp-verdict-card");
+        if (emaEl) emaEl.textContent = data.hints.emaHint;
+        if (rsiEl) rsiEl.textContent = data.hints.rsiHint;
+        if (cvdEl) cvdEl.textContent = data.hints.cvdHint;
+        if (verEl) verEl.textContent = data.hints.tutorVerdict;
+        if (verCard) {
+          verCard.style.borderColor = data.hints.verdictTone === "bull"
+            ? "rgba(16,185,129,0.75)"
+            : (data.hints.verdictTone === "bear" ? "rgba(239,68,68,0.75)" : "rgba(148,163,184,0.35)");
+        }
+      }
+      drawScalpCanvas(data);
+      updateScalpLivePnlBox();
+    } catch {}
+  }
+
+  function initScalpTrainer() {
+    const symEl = document.getElementById("scalp-symbol");
+    const btnLong = document.getElementById("scalp-btn-long");
+    const btnShort = document.getElementById("scalp-btn-short");
+    if (!symEl) return;
+
+    symEl.addEventListener("change", () => refreshScalpChart());
+    document.querySelectorAll(".scalp-tf-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".scalp-tf-btn").forEach((b) => {
+          b.classList.remove("active");
+          b.style.background = "transparent";
+          b.style.color = "#94a3b8";
+        });
+        btn.classList.add("active");
+        btn.style.background = "#0284c7";
+        btn.style.color = "#fff";
+        refreshScalpChart();
+      });
+    });
+
+    const openManualOrder = async (side) => {
+      const symbol = symEl.value || "SOLUSDT";
+      const marginUsdt = parseFloat(document.getElementById("scalp-margin")?.value || "2.5");
+      const leverage = parseInt(document.getElementById("scalp-lev")?.value || "5", 10);
+      const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.5");
+      const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "1.0");
+      try {
+        const res = await fetch("/api/futures/sim-manual-open", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ symbol, side, marginUsdt, leverage, slPct, tpPct })
+        });
+        const d = await res.json();
+        if (res.ok && d.success) {
+          if (typeof showToast === "function") showToast(`✅ ${side} ${leverage}x abierto en ${symbol} (Simulador)`);
+          tick();
+          setTimeout(refreshScalpChart, 300);
+        } else {
+          if (typeof showToast === "function") showToast(`⚠️ ${d.error || "No se pudo abrir"}`);
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    };
+
+    if (btnLong) btnLong.addEventListener("click", () => openManualOrder("LONG"));
+    if (btnShort) btnShort.addEventListener("click", () => openManualOrder("SHORT"));
+
+    document.addEventListener("click", async (e) => {
+      const closeBtn = e.target.closest(".btn-fut-sim-close");
+      if (!closeBtn) return;
+      const id = closeBtn.dataset.id;
+      if (!id) return;
+      try {
+        const res = await fetch("/api/futures/sim-manual-close", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id })
+        });
+        const d = await res.json();
+        if (res.ok && d.success) {
+          const net = d.closedTrade?.netPnlUsdt || 0;
+          if (typeof showToast === "function") showToast(`⚡ Posición cerrada: ${net >= 0 ? "+" : ""}${net.toFixed(3)} USDT`);
+          tick();
+          setTimeout(refreshScalpChart, 300);
+        }
+      } catch {}
+    });
+
+    refreshScalpChart();
+    if (!scalpChartTimer) {
+      scalpChartTimer = setInterval(() => {
+        const tabFut = document.getElementById("tab-futures");
+        if (tabFut && tabFut.classList.contains("active")) {
+          refreshScalpChart();
+        }
+      }, 3000);
+    }
+  }
+
+  initScalpTrainer();
   initMarketRangesModule();
   initEyeCollapsibleSections();
   initTabNavigation();
