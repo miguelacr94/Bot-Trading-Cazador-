@@ -103,6 +103,7 @@ export class DashboardServer {
     cachedMacroNewsState = null;
     cachedDisabledBuySymbols = [];
     cachedShadowCaptures = {};
+    cachedHotFuturesCoins = { ts: 0, list: [] };
     cachedWatchlistSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "PEPEUSDT", "DOGEUSDT"];
     cachedPositions = [];
     constructor(port = PORT) {
@@ -2927,10 +2928,53 @@ export class DashboardServer {
                                 };
                             }
                         }
-                        // 2. Escanear los 6 mercados buscando la mejor oportunidad alineada (15m + 5m)
+                        // 1.5 Detectar Top 6 monedas más volátiles y líquidas en Binance Futures (caché 20s)
+                        let hotCoins = this.cachedHotFuturesCoins.list || [];
+                        if (Date.now() - this.cachedHotFuturesCoins.ts > 20000 || hotCoins.length === 0) {
+                            try {
+                                const rAll = await fetch("https://fapi.binance.com/fapi/v1/ticker/24hr");
+                                const allTickers = await rAll.json();
+                                if (Array.isArray(allTickers)) {
+                                    const excluded = new Set(["USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "BUSDUSDT", "BTCDOMUSDT", "DEFIUSDT"]);
+                                    hotCoins = allTickers
+                                        .filter((t) => {
+                                        const sym = String(t.symbol || "");
+                                        if (!sym.endsWith("USDT") || sym.includes("_") || excluded.has(sym))
+                                            return false;
+                                        const vol = parseFloat(t.quoteVolume || "0");
+                                        const hi = parseFloat(t.highPrice || "0");
+                                        const lo = parseFloat(t.lowPrice || "0");
+                                        return vol >= 80_000_000 && hi > lo && lo > 0;
+                                    })
+                                        .map((t) => {
+                                        const price = parseFloat(t.lastPrice || "0");
+                                        const hi = parseFloat(t.highPrice || "0");
+                                        const lo = parseFloat(t.lowPrice || "0");
+                                        const chg24h = parseFloat(t.priceChangePercent || "0");
+                                        const range24hPct = ((hi - lo) / lo) * 100;
+                                        const volumeM = parseFloat(t.quoteVolume || "0") / 1_000_000;
+                                        const score = range24hPct * 0.7 + Math.abs(chg24h) * 0.6;
+                                        return {
+                                            symbol: t.symbol,
+                                            price,
+                                            chg24h: Number(chg24h.toFixed(1)),
+                                            range24hPct: Number(range24hPct.toFixed(1)),
+                                            volumeM: Math.round(volumeM),
+                                            score
+                                        };
+                                    })
+                                        .sort((a, b) => b.score - a.score)
+                                        .slice(0, 6);
+                                    this.cachedHotFuturesCoins = { ts: Date.now(), list: hotCoins };
+                                }
+                            }
+                            catch { }
+                        }
+                        // 2. Escanear pares base + Top 3 calientes del día buscando la mejor oportunidad alineada (15m + 5m)
+                        const scanSet = Array.from(new Set([...watchSyms, ...hotCoins.slice(0, 3).map((c) => c.symbol)]));
                         const openSet = new Set(openPositions.map((p) => p.symbol));
                         const signals = [];
-                        for (const sym of watchSyms) {
+                        for (const sym of scanSet) {
                             if (openSet.has(sym))
                                 continue;
                             try {
@@ -2976,9 +3020,10 @@ export class DashboardServer {
                         const bestSignal = signals.length > 0 ? signals[0] : null;
                         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
                         res.end(JSON.stringify({
-                            scannedCount: watchSyms.length,
+                            scannedCount: scanSet.length,
                             virtualBalanceUsdt: st.virtualBalanceUsdt ?? 10,
                             openPositions: liveOpenPositions,
+                            hotCoins,
                             signal: bestSignal,
                             exitAdvice
                         }));

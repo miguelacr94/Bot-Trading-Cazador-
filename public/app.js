@@ -4318,6 +4318,35 @@
         updateScalpLivePnlBox();
         if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
       }
+      if (Array.isArray(d.hotCoins) && d.hotCoins.length > 0) {
+        const hotEl = document.getElementById("scalp-hot-coins-list");
+        const symSel = document.getElementById("scalp-symbol");
+        if (hotEl) {
+          hotEl.innerHTML = d.hotCoins.map((c) => {
+            const shortName = c.symbol.replace("USDT", "");
+            const isUp = c.chg24h >= 0;
+            const col = isUp ? "#34d399" : "#f87171";
+            const bg = isUp ? "rgba(16,185,129,0.14)" : "rgba(239,68,68,0.14)";
+            const bd = isUp ? "rgba(16,185,129,0.4)" : "rgba(239,68,68,0.4)";
+            return `<button type="button" class="btn-scalp-hot-coin" data-sym="${c.symbol}" style="background:${bg}; border:1px solid ${bd}; color:${col}; padding:4px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;" title="Volumen 24h: $${c.volumeM}M | Rango 24h: ${c.range24hPct}%">${isUp ? "🔥" : "⚡"} ${shortName} ${isUp ? "+" : ""}${c.chg24h}% <span style="opacity:0.8; font-size:10px;">(Rng ${c.range24hPct}%)</span></button>`;
+          }).join("");
+          hotEl.querySelectorAll(".btn-scalp-hot-coin").forEach((b) => {
+            b.addEventListener("click", () => {
+              const targetSym = b.dataset.sym;
+              if (!targetSym || !symSel) return;
+              if (!Array.from(symSel.options).some((o) => o.value === targetSym)) {
+                const opt = document.createElement("option");
+                opt.value = targetSym;
+                opt.textContent = targetSym;
+                symSel.appendChild(opt);
+              }
+              symSel.value = targetSym;
+              refreshScalpChart();
+              refreshScalpLivePrices();
+            });
+          });
+        }
+      }
 
       // Prioridad 1: Si hay posición abierta, mostrar Monitor de Salida del Tutor ("SALIR YA")
       if (d.exitAdvice) {
