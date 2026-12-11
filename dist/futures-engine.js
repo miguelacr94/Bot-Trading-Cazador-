@@ -334,11 +334,16 @@ export class FuturesEngine {
             const activeSymbols = new Set(activeOnBinance.map((p) => p.symbol));
             let changed = false;
             this.positions = this.loadPositions();
-            // 1. Si alguna posición local ya no existe en Binance, removerla de activas
-            // 1. Si alguna posición local ya no existe en Binance, removerla de activas (con 60s de gracia para propagación de nuevas órdenes)
+            // 1. Si alguna posición REAL local ya no existe en Binance, removerla de activas (con 60s de gracia)
+            // JAMÁS borrar posiciones del Simulador de Scalping (sim_manual_*, sim_auto_*, manualExitOnly)
             const initialLen = this.positions.length;
-            this.positions = this.positions.filter(p => activeSymbols.has(p.symbol));
-            this.positions = this.positions.filter(p => activeSymbols.has(p.symbol) || (Date.now() - (p.openTime || 0) < 60000));
+            this.positions = this.positions.filter((p) => {
+                const isSimScalp = !!p.manualExitOnly ||
+                    (typeof p.id === "string" && (p.id.startsWith("sim_manual_") || p.id.startsWith("sim_auto_")));
+                if (isSimScalp)
+                    return true;
+                return activeSymbols.has(p.symbol) || (Date.now() - (p.openTime || 0) < 60000);
+            });
             if (this.positions.length !== initialLen)
                 changed = true;
             // 2. Agregar o actualizar cada posición activa de Binance
