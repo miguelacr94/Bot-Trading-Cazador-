@@ -7,6 +7,7 @@ import * as dotenv from "dotenv";
 import { Spot } from "@binance/connector";
 import { computeRealizedPnl, PNL_SYMBOLS } from "./pnl.js";
 import { marketRangesManager } from "./market-ranges.js";
+import { TelegramNotifier } from "./notifier.js";
 dotenv.config();
 const PORT = parseInt(process.env.DASHBOARD_PORT || process.env.PORT || "25573", 10);
 const COP_PER_USDT = 4200;
@@ -18,6 +19,7 @@ const BINANCE_PUBLIC = "https://api.binance.com";
  */
 export class DashboardServer {
     server = null;
+    notifier = new TelegramNotifier();
     client;
     publicDir;
     port;
@@ -2992,6 +2994,14 @@ export class DashboardServer {
                             }
                             trArr.push(...slClosedNow.map((x) => x.trade));
                             fs.writeFileSync(futTradesF, JSON.stringify(trArr, null, 2), "utf-8");
+                            for (const item of slClosedNow) {
+                                const tr = item.trade;
+                                this.notifier.send(`🛑 <b>STOP-LOSS AUTOMÁTICO (SCALPING SIM)</b>\n\n` +
+                                    `• Moneda: <b>${tr.symbol}</b> (${tr.side} ${tr.leverage}x)\n` +
+                                    `• Entrada: <code>$${Number(tr.entryPrice).toFixed(4)}</code> → Salida: <code>$${Number(tr.exitPrice).toFixed(4)}</code>\n` +
+                                    `• 💸 Resultado neto: <b>${tr.netPnlUsdt >= 0 ? "+" : ""}${Number(tr.netPnlUsdt).toFixed(3)} USDT (${tr.roePct >= 0 ? "+" : ""}${Number(tr.roePct).toFixed(1)}% ROE)</b>\n` +
+                                    `• 💼 Saldo libre simulado: <b>$${Number(st.virtualBalanceUsdt).toFixed(3)} USDT</b>`).catch(() => { });
+                            }
                         }
                         // 1.5 Detectar Top 6 monedas más volátiles y líquidas en Binance Futures (caché 20s)
                         let hotCoins = this.cachedHotFuturesCoins.list || [];
@@ -3180,6 +3190,14 @@ export class DashboardServer {
                                     marginUsdt,
                                     reason: bestSignal.reason
                                 };
+                                const sideEmoji = newPos.side === "LONG" ? "🟢" : "🔴";
+                                this.notifier.send(`🤖 ⚡ <b>NUEVA AUTO-ENTRADA SCALPING (SIMULADOR)</b>\n\n` +
+                                    `• Moneda: <b>${newPos.symbol}</b> ${sideEmoji} <b>${newPos.side} ${leverage}x</b>\n` +
+                                    `• Entrada: <code>$${entryP.toFixed(4)}</code> | Margen: <b>$${marginUsdt.toFixed(2)} USDT</b>\n` +
+                                    `• 🛡️ Stop-Loss automático: <code>$${stopLossPrice.toFixed(4)}</code> (-${slPct}%)\n` +
+                                    `• 🎯 Referencia TP (salida manual): <code>$${tpPrice.toFixed(4)}</code> (+${tpPct}%)\n` +
+                                    `• 📊 Motivo: ${bestSignal.reason}\n\n` +
+                                    `👉 Abre el dashboard para vigilar y cobrar cuando quieras.`).catch(() => { });
                             }
                         }
                         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
@@ -3282,6 +3300,12 @@ export class DashboardServer {
                         st.virtualBalanceUsdt = Number((st.virtualBalanceUsdt - marginUsdt - openFee).toFixed(4));
                         fs.writeFileSync(futPosF, JSON.stringify(posArr, null, 2), "utf-8");
                         fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
+                        const sideEmoji = side === "LONG" ? "🟢" : "🔴";
+                        this.notifier.send(`⚡ <b>SCALPING MANUAL ABIERTO (SIMULADOR)</b>\n\n` +
+                            `• Moneda: <b>${sym}</b> ${sideEmoji} <b>${side} ${leverage}x</b>\n` +
+                            `• Entrada: <code>$${curPrice.toFixed(4)}</code> | Margen: <b>$${marginUsdt.toFixed(2)} USDT</b>\n` +
+                            `• 🛡️ Stop-Loss: <code>$${stopLossPrice.toFixed(4)}</code> (-${slPct}%)\n` +
+                            `• 🎯 Take Profit: <code>$${tpPrice.toFixed(4)}</code> (+${tpPct}%)`).catch(() => { });
                         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
                         res.end(JSON.stringify({ success: true, position: pos, virtualBalanceUsdt: st.virtualBalanceUsdt }));
                     }
