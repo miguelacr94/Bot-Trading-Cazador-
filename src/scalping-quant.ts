@@ -111,8 +111,8 @@ export function evaluateBtcRegime(btc5m: ScalpCandle[]): BtcRegime {
   const buyVol = last3.reduce((a, b) => a + b.buyVol, 0);
   const cvd = totVol > 0 ? (buyVol / totVol) * 100 : 50;
 
-  const bullOk = (e9 >= e21 * 0.9988 && cvd >= 44) || (last.c >= e9 && cvd >= 51);
-  const bearOk = (e9 <= e21 * 1.0012 && cvd <= 56) || (last.c <= e9 && cvd <= 49);
+  const bullOk = (e9 >= e21 * 0.9985 && cvd >= 44) || (last.c >= e9 * 0.999 && cvd >= 52);
+  const bearOk = (e9 <= e21 * 1.0015 && cvd <= 56) || (last.c <= e9 * 1.001 && cvd <= 48);
   const summary =
     last.c >= e9 ? `BTC Alcista (CVD ${cvd.toFixed(0)}%)` : `BTC Bajista (CVD ${cvd.toFixed(0)}%)`;
   return { bullOk, bearOk, summary };
