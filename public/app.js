@@ -4437,6 +4437,14 @@
         invBtn.style.borderColor = inv ? "#c084fc" : "rgba(148,163,184,0.4)";
         invBtn.style.color = inv ? "#fff" : "#cbd5e1";
       }
+      if (Array.isArray(d.slClosed) && d.slClosed.length > 0) {
+        d.slClosed.forEach((tr) => {
+          if (typeof showToast === "function") {
+            showToast(`🛑 Stop Loss automático ejecutado en ${tr.symbol} ${tr.side}: ${Number(tr.netPnlUsdt).toFixed(3)} USDT (${Number(tr.roePct).toFixed(1)}% ROE)`);
+          }
+        });
+        tick();
+      }
       if (d.autoEntered) {
         const ae = d.autoEntered;
         playTutorBeep(false);

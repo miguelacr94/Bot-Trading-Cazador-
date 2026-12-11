@@ -2685,9 +2685,9 @@ export class DashboardServer {
                                             ? (curPrice - pos.entryPrice) / pos.entryPrice
                                             : (pos.entryPrice - curPrice) / pos.entryPrice;
                                         const roeNow = pos.marginUsdt > 0 ? ((pos.notionalUsdt * pctMoveNow) / pos.marginUsdt) * 100 : 0;
-                                        // En Auto-Entradas (Salida Manual), NUNCA cerrar solo por SL/TP: solo liquidación real (-90% ROE)
+                                        // Stop-Loss SIEMPRE automático (protección de capital); Take Profit manual en Auto-Entradas
                                         const hitLiq = roeNow <= -90;
-                                        const hitSl = !pos.manualExitOnly && (pos.side === "LONG" ? curPrice <= pos.stopLossPrice : curPrice >= pos.stopLossPrice);
+                                        const hitSl = pos.stopLossPrice > 0 && (pos.side === "LONG" ? curPrice <= pos.stopLossPrice : curPrice >= pos.stopLossPrice);
                                         const tpPrice = pos.trailingTriggerPrice || 0;
                                         const hitTp = !pos.manualExitOnly && tpPrice > 0 && (pos.side === "LONG" ? curPrice >= tpPrice : curPrice <= tpPrice);
                                         if (hitLiq || hitSl || hitTp) {
@@ -2883,9 +2883,11 @@ export class DashboardServer {
                             const d2 = await r2.json();
                             return Array.isArray(d2) ? d2 : [];
                         };
-                        // 1. Evaluar TODAS las posiciones abiertas en vivo + consejo de salida
+                        // 1. Evaluar TODAS las posiciones abiertas en vivo + Stop-Loss automático global + consejo de salida
                         let exitAdvice = null;
                         const liveOpenPositions = [];
+                        const slClosedNow = [];
+                        const keptOpenPositions = [];
                         for (let idx = 0; idx < openPositions.length; idx++) {
                             const pos = openPositions[idx];
                             const k5 = await fetchKlines(pos.symbol, "5m");
@@ -2901,6 +2903,31 @@ export class DashboardServer {
                             const net = gross - openFee - exitFee;
                             const roe = pos.marginUsdt > 0 ? (net / pos.marginUsdt) * 100 : 0;
                             const openMin = Math.max(0, Math.round((Date.now() - pos.openTime) / 60000));
+                            // Protección Stop-Loss automática en TODAS las posiciones abiertas (aunque mires otro gráfico)
+                            const hitSlGlobal = pos.stopLossPrice > 0 && (pos.side === "LONG" ? curP <= pos.stopLossPrice : curP >= pos.stopLossPrice);
+                            if (hitSlGlobal || roe <= -90) {
+                                const closedT = {
+                                    id: pos.id,
+                                    symbol: pos.symbol,
+                                    side: pos.side,
+                                    entryPrice: pos.entryPrice,
+                                    exitPrice: curP,
+                                    marginUsdt: pos.marginUsdt,
+                                    leverage: pos.leverage,
+                                    notionalUsdt: pos.notionalUsdt,
+                                    openTime: pos.openTime,
+                                    closeTime: Date.now(),
+                                    durationMin: Math.max(1, openMin),
+                                    exitReason: "STOP_LOSS",
+                                    grossPnlUsdt: Number(gross.toFixed(4)),
+                                    feesUsdt: Number((openFee + exitFee).toFixed(4)),
+                                    netPnlUsdt: Number(net.toFixed(4)),
+                                    roePct: Number(roe.toFixed(2))
+                                };
+                                slClosedNow.push({ trade: closedT, creditBack: pos.marginUsdt + gross - exitFee });
+                                continue;
+                            }
+                            keptOpenPositions.push(pos);
                             liveOpenPositions.push({
                                 ...pos,
                                 curPrice: curP,
@@ -2946,6 +2973,25 @@ export class DashboardServer {
                                     message
                                 };
                             }
+                        }
+                        // Persistir cierres automáticos por Stop-Loss si alguno saltó en este ciclo
+                        if (slClosedNow.length > 0) {
+                            openPositions = keptOpenPositions;
+                            fs.writeFileSync(futPosF, JSON.stringify(openPositions, null, 2), "utf-8");
+                            for (const item of slClosedNow) {
+                                st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 10) + item.creditBack).toFixed(4));
+                            }
+                            fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
+                            const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
+                            let trArr = [];
+                            if (fs.existsSync(futTradesF)) {
+                                try {
+                                    trArr = JSON.parse(fs.readFileSync(futTradesF, "utf-8"));
+                                }
+                                catch { }
+                            }
+                            trArr.push(...slClosedNow.map((x) => x.trade));
+                            fs.writeFileSync(futTradesF, JSON.stringify(trArr, null, 2), "utf-8");
                         }
                         // 1.5 Detectar Top 6 monedas más volátiles y líquidas en Binance Futures (caché 20s)
                         let hotCoins = this.cachedHotFuturesCoins.list || [];
@@ -3003,9 +3049,20 @@ export class DashboardServer {
                                     continue;
                                 const m15 = calcMetrics(k15);
                                 const m5 = calcMetrics(k5);
-                                // LONG alineado: 15m alcista (> EMA20) + 5m en zona sana/pullback (RSI 34-58) + vela 5m verde + CVD >= 53%
-                                if (m15.emaDiffPct > 0.04 && m5.rsi >= 34 && m5.rsi <= 58 && m5.isGreen && m5.cvd >= 53) {
-                                    const score = m15.emaDiffPct * 20 + (m5.cvd - 50) * 1.5 + (60 - m5.rsi);
+                                // LONG limpio (sin comprar techos sobreextendidos):
+                                // 15m tendencia alcista sana (+0.08% a +1.2% > EMA20) + 5m cerca de soporte EMA20 (-0.25% a +0.35%) + sin mecha de rechazo (< 38%) + RSI 36-58 + CVD >= 54%
+                                if (m15.emaDiffPct >= 0.08 &&
+                                    m15.emaDiffPct <= 1.2 &&
+                                    m5.emaDiffPct >= -0.25 &&
+                                    m5.emaDiffPct <= 0.35 &&
+                                    m5.upperWickRatio < 0.38 &&
+                                    m5.rsi >= 36 &&
+                                    m5.rsi <= 58 &&
+                                    m5.isGreen &&
+                                    m5.cvd >= 54) {
+                                    // Premiar entradas cerca de EMA20 con flujo real (NO monedas ya disparadas +4%)
+                                    const pullbackBonus = Math.max(0, 10 - Math.abs(m5.emaDiffPct) * 20);
+                                    const score = pullbackBonus + (m5.cvd - 50) * 1.8 + (58 - m5.rsi) * 0.5;
                                     const execSide = inverseMode ? "SHORT" : "LONG";
                                     signals.push({
                                         symbol: sym,
@@ -3015,17 +3072,27 @@ export class DashboardServer {
                                         curPrice: m5.cur,
                                         score,
                                         reason: inverseMode
-                                            ? `🔄 MODO INVERSO (Señal original LONG → ejecutando SHORT): 15m +${m15.emaDiffPct.toFixed(2)}% > EMA20, 5m verde (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}%).`
-                                            : `Tendencia 15m alcista (+${m15.emaDiffPct.toFixed(2)}% > EMA20) + 5m girando verde (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}% compras).`,
+                                            ? `🔄 MODO INVERSO (Señal original LONG → ejecutando SHORT): 15m +${m15.emaDiffPct.toFixed(2)}% > EMA20, 5m cerca de EMA20 (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}%).`
+                                            : `Tendencia 15m alcista sana (+${m15.emaDiffPct.toFixed(2)}%) + pullback limpio en EMA20 5m (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}% compras).`,
                                         suggestedMargin: Math.min(st.virtualBalanceUsdt || 2.5, st.defaultMarginPerTrade || 2.5),
                                         suggestedLeverage: st.defaultLeverage || 5,
                                         suggestedSlPct: 1.5,
                                         suggestedTpPct: 2.0
                                     });
                                 }
-                                // SHORT alineado: 15m bajista (< EMA20) + 5m en zona sana/rebote (RSI 42-66) + vela 5m roja + CVD <= 47%
-                                else if (m15.emaDiffPct < -0.04 && m5.rsi >= 42 && m5.rsi <= 66 && !m5.isGreen && m5.cvd <= 47) {
-                                    const score = Math.abs(m15.emaDiffPct) * 20 + (50 - m5.cvd) * 1.5 + (m5.rsi - 40);
+                                // SHORT limpio (sin vender pisos sobreextendidos):
+                                // 15m tendencia bajista sana (-0.08% a -1.2% < EMA20) + 5m cerca de resistencia EMA20 (-0.35% a +0.25%) + sin mecha inferior de compra (< 38%) + RSI 42-64 + CVD <= 46%
+                                else if (m15.emaDiffPct <= -0.08 &&
+                                    m15.emaDiffPct >= -1.2 &&
+                                    m5.emaDiffPct >= -0.35 &&
+                                    m5.emaDiffPct <= 0.25 &&
+                                    m5.lowerWickRatio < 0.38 &&
+                                    m5.rsi >= 42 &&
+                                    m5.rsi <= 64 &&
+                                    !m5.isGreen &&
+                                    m5.cvd <= 46) {
+                                    const pullbackBonus = Math.max(0, 10 - Math.abs(m5.emaDiffPct) * 20);
+                                    const score = pullbackBonus + (50 - m5.cvd) * 1.8 + (m5.rsi - 42) * 0.5;
                                     const execSide = inverseMode ? "LONG" : "SHORT";
                                     signals.push({
                                         symbol: sym,
@@ -3035,8 +3102,8 @@ export class DashboardServer {
                                         curPrice: m5.cur,
                                         score,
                                         reason: inverseMode
-                                            ? `🔄 MODO INVERSO (Señal original SHORT → ejecutando LONG): 15m ${m15.emaDiffPct.toFixed(2)}% < EMA20, 5m roja (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`
-                                            : `Tendencia 15m bajista (${m15.emaDiffPct.toFixed(2)}% < EMA20) + 5m rechazando en rojo (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`,
+                                            ? `🔄 MODO INVERSO (Señal original SHORT → ejecutando LONG): 15m ${m15.emaDiffPct.toFixed(2)}% < EMA20, 5m cerca de EMA20 (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`
+                                            : `Tendencia 15m bajista sana (${m15.emaDiffPct.toFixed(2)}%) + rechazo limpio en EMA20 5m (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`,
                                         suggestedMargin: Math.min(st.virtualBalanceUsdt || 2.5, st.defaultMarginPerTrade || 2.5),
                                         suggestedLeverage: st.defaultLeverage || 5,
                                         suggestedSlPct: 1.5,
@@ -3122,6 +3189,7 @@ export class DashboardServer {
                             autoEntryManualExit: autoEntryEnabled,
                             autoEntryInverse: inverseMode,
                             autoEntered,
+                            slClosed: slClosedNow.map((x) => x.trade),
                             openPositions: liveOpenPositions,
                             hotCoins,
                             signal: autoEntered ? null : bestSignal,
