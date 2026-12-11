@@ -1801,8 +1801,11 @@ export class DashboardServer {
     }
     async findBestQuantScalpSignal(openSymbols, inverseMode) {
         const { scanSet, hotCoins } = await this.getQuantScalpUniverse();
-        const btc5 = await this.fetchFuturesKlinesParsed("BTCUSDT", "5m", 60);
-        const btcRegime = evaluateBtcRegime(btc5);
+        const [btc5, btc1] = await Promise.all([
+            this.fetchFuturesKlinesParsed("BTCUSDT", "5m", 60),
+            this.fetchFuturesKlinesParsed("BTCUSDT", "1m", 10),
+        ]);
+        const btcRegime = evaluateBtcRegime(btc5, btc1);
         const nowMs = Date.now();
         const candidates = [];
         await Promise.all(scanSet.map(async (sym) => {
@@ -1880,7 +1883,8 @@ export class DashboardServer {
         const lastSymTs = this.lastAutoEntryBySymbol[bestSignal.symbol] || 0;
         if (nowMs - lastSymTs < 120_000)
             return;
-        const marginUsdt = Math.max(1, Math.min(500, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5));
+        const maxMarginByRisk = Math.max(2.5, Number(((st.startingBalanceUsdt || 10) * 0.25).toFixed(2)));
+        const marginUsdt = Math.max(1, Math.min(maxMarginByRisk, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5));
         const leverage = Math.max(1, Math.min(20, parseInt(String(st.autoEntryLeverage || st.defaultLeverage || 5), 10) || 5));
         const slPct = bestSignal.slPct || 0.85;
         const tpPct = bestSignal.tpPct || Number((slPct * 1.55).toFixed(2));
@@ -3934,7 +3938,8 @@ export class DashboardServer {
                             const nowMs = Date.now();
                             const lastSymTs = this.lastAutoEntryBySymbol[bestSignal.symbol] || 0;
                             const cooldownOk = nowMs - lastSymTs >= 90_000;
-                            const marginUsdt = Math.max(1, Math.min(500, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5));
+                            const maxMarginByRisk = Math.max(2.5, Number(((st.startingBalanceUsdt || 10) * 0.25).toFixed(2)));
+                            const marginUsdt = Math.max(1, Math.min(maxMarginByRisk, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5));
                             const leverage = Math.max(1, Math.min(20, parseInt(String(st.autoEntryLeverage || st.defaultLeverage || 5), 10) || 5));
                             const slPct = bestSignal.slPct ||
                                 Math.max(0.6, Math.min(1.5, parseFloat(String(st.autoEntrySlPct || 0.85)) || 0.85));
@@ -3974,8 +3979,8 @@ export class DashboardServer {
                                     status: "OPEN",
                                     manualExitOnly: true,
                                     rationale: inverseMode
-                                        ? `🔄 Auto-Inverso (${leverage}x | Fade ${bestSignal.originalSide}→${bestSignal.side} | Salida Manual)`
-                                        : `🤖 Auto-Entrada (${leverage}x | Salida Manual | SL -${slPct}%)`,
+                                        ? `🔄 Auto-Inverso (${leverage}x | Fade ${bestSignal.originalSide}→${bestSignal.side})`
+                                        : `🤖 Quant ${bestSignal.pattern === "SQUEEZE_BREAKOUT" ? "Squeeze" : "Pullback 1m"} (${bestSignal.score || 75}/100 | SL ATR -${slPct}%)`,
                                 };
                                 let autoOpenedOk = false;
                                 await this.withSimLock(() => {

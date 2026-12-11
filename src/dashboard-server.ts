@@ -2088,8 +2088,11 @@ export class DashboardServer {
     inverseMode: boolean,
   ): Promise<{ bestSignal: any; scanSet: string[]; hotCoins: any[] }> {
     const { scanSet, hotCoins } = await this.getQuantScalpUniverse();
-    const btc5 = await this.fetchFuturesKlinesParsed("BTCUSDT", "5m", 60);
-    const btcRegime = evaluateBtcRegime(btc5);
+    const [btc5, btc1] = await Promise.all([
+      this.fetchFuturesKlinesParsed("BTCUSDT", "5m", 60),
+      this.fetchFuturesKlinesParsed("BTCUSDT", "1m", 10),
+    ]);
+    const btcRegime = evaluateBtcRegime(btc5, btc1);
 
     const nowMs = Date.now();
     const candidates: (QuantScalpSignal & { originalSide: "LONG" | "SHORT"; isInverse: boolean })[] = [];
@@ -2164,9 +2167,10 @@ export class DashboardServer {
     const lastSymTs = this.lastAutoEntryBySymbol[bestSignal.symbol] || 0;
     if (nowMs - lastSymTs < 120_000) return;
 
+    const maxMarginByRisk = Math.max(2.5, Number(((st.startingBalanceUsdt || 10) * 0.25).toFixed(2)));
     const marginUsdt = Math.max(
       1,
-      Math.min(500, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5),
+      Math.min(maxMarginByRisk, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5),
     );
     const leverage = Math.max(
       1,
@@ -4593,10 +4597,14 @@ export class DashboardServer {
               const lastSymTs =
                 this.lastAutoEntryBySymbol[bestSignal.symbol] || 0;
               const cooldownOk = nowMs - lastSymTs >= 90_000;
+              const maxMarginByRisk = Math.max(
+                2.5,
+                Number(((st.startingBalanceUsdt || 10) * 0.25).toFixed(2)),
+              );
               const marginUsdt = Math.max(
                 1,
                 Math.min(
-                  500,
+                  maxMarginByRisk,
                   parseFloat(
                     String(
                       st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5,
@@ -4665,8 +4673,8 @@ export class DashboardServer {
                   status: "OPEN",
                   manualExitOnly: true,
                   rationale: inverseMode
-                    ? `🔄 Auto-Inverso (${leverage}x | Fade ${bestSignal.originalSide}→${bestSignal.side} | Salida Manual)`
-                    : `🤖 Auto-Entrada (${leverage}x | Salida Manual | SL -${slPct}%)`,
+                    ? `🔄 Auto-Inverso (${leverage}x | Fade ${bestSignal.originalSide}→${bestSignal.side})`
+                    : `🤖 Quant ${bestSignal.pattern === "SQUEEZE_BREAKOUT" ? "Squeeze" : "Pullback 1m"} (${bestSignal.score || 75}/100 | SL ATR -${slPct}%)`,
                 };
                 let autoOpenedOk = false;
                 await this.withSimLock(() => {
