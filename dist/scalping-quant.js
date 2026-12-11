@@ -77,9 +77,9 @@ export function evaluateBtcRegime(btc5m) {
     const totVol = last3.reduce((a, b) => a + b.vol, 0);
     const buyVol = last3.reduce((a, b) => a + b.buyVol, 0);
     const cvd = totVol > 0 ? (buyVol / totVol) * 100 : 50;
-    const bullOk = e9 >= e21 * 0.999 && last.c >= e21 * 0.9985 && cvd >= 45;
-    const bearOk = e9 <= e21 * 1.001 && last.c <= e21 * 1.0015 && cvd <= 55;
-    const summary = e9 > e21 ? `BTC Alcista (CVD ${cvd.toFixed(0)}%)` : `BTC Bajista (CVD ${cvd.toFixed(0)}%)`;
+    const bullOk = (e9 >= e21 * 0.9988 && cvd >= 44) || (last.c >= e9 && cvd >= 51);
+    const bearOk = (e9 <= e21 * 1.0012 && cvd <= 56) || (last.c <= e9 && cvd <= 49);
+    const summary = last.c >= e9 ? `BTC Alcista (CVD ${cvd.toFixed(0)}%)` : `BTC Bajista (CVD ${cvd.toFixed(0)}%)`;
     return { bullOk, bearOk, summary };
 }
 /**
@@ -108,8 +108,8 @@ export function evaluateQuantScalpSetup(params) {
     const atr5Arr = calcAtrPctSeries(k5, 14);
     const i = k5.length - 1;
     const atrPct = atr5Arr[i];
-    // Descartar monedas muertas o bombas caóticas (> 1.45% por vela de 5m)
-    if (atrPct < 0.22 || atrPct > 1.45)
+    // Descartar monedas muertas (<0.18%) o bombas caóticas (>1.45% por vela de 5m)
+    if (atrPct < 0.18 || atrPct > 1.45)
         return null;
     const avgVol5 = k5.slice(i - 20, i).reduce((a, b) => a + b.vol, 0) / 20;
     const volRatio5 = avgVol5 > 0 ? c5.vol / avgVol5 : 1;
@@ -138,11 +138,12 @@ export function evaluateQuantScalpSetup(params) {
     const lo4h = Math.min(...look4h.map((x) => x.l));
     const roomUpPct = ((hi4h - c5.c) / c5.c) * 100;
     const roomDnPct = ((c5.c - lo4h) / c5.c) * 100;
-    const trendUp5 = ema9_5[i] > ema21_5[i] && ema21_5[i] > ema50_5[i];
-    const trendDn5 = ema9_5[i] < ema21_5[i] && ema21_5[i] < ema50_5[i];
+    const trendUp5 = ema9_5[i] > ema21_5[i];
+    const trendDn5 = ema9_5[i] < ema21_5[i];
     // SETUP 1: Ruptura de Compresión (Squeeze Breakout - empíricamente 57%-65% WR)
-    const prevRanges = k5.slice(i - 6, i).map((x) => ((x.h - x.l) / x.c) * 100);
-    const isSqueeze = prevRanges.every((r) => r < atrPct * 1.15);
+    const prevRanges = k5.slice(i - 5, i).map((x) => ((x.h - x.l) / x.c) * 100);
+    const compressedCount = prevRanges.filter((r) => r < atrPct * 1.25).length;
+    const isSqueeze = compressedCount >= 4;
     const candleRangePct = (rng5 / c5.c) * 100;
     if (isSqueeze &&
         trendUp5 &&
@@ -203,17 +204,16 @@ export function evaluateQuantScalpSetup(params) {
     if (m15Up &&
         trendUp5 &&
         btcRegime.bullOk &&
-        prev5.c <= prev5.o &&
-        distEma21 >= -0.22 &&
-        distEma21 <= 0.32 &&
-        upWick5 < 0.35 &&
+        distEma21 >= -0.25 &&
+        distEma21 <= 0.45 &&
+        upWick5 < 0.38 &&
         rsi5 >= 40 &&
-        rsi5 <= 58 &&
+        rsi5 <= 60 &&
         c1Up &&
-        volRatio1 >= 1.2 &&
+        volRatio1 >= 1.1 &&
         cvd5 >= 53 &&
-        roomUpPct >= slPct * 1.0) {
-        const score = Math.min(95, Math.round(68 + (volRatio1 - 1.2) * 10 + (cvd1 - 50) * 0.7));
+        roomUpPct >= slPct * 0.9) {
+        const score = Math.min(95, Math.round(70 + (volRatio1 - 1.1) * 10 + (cvd1 - 50) * 0.7));
         if (score >= 70) {
             return {
                 symbol,
@@ -234,17 +234,16 @@ export function evaluateQuantScalpSetup(params) {
     if (m15Dn &&
         trendDn5 &&
         btcRegime.bearOk &&
-        prev5.c >= prev5.o &&
-        distEma21 >= -0.32 &&
-        distEma21 <= 0.22 &&
-        lowWick5 < 0.35 &&
-        rsi5 >= 42 &&
+        distEma21 >= -0.45 &&
+        distEma21 <= 0.25 &&
+        lowWick5 < 0.38 &&
+        rsi5 >= 40 &&
         rsi5 <= 60 &&
         c1Dn &&
-        volRatio1 >= 1.2 &&
+        volRatio1 >= 1.1 &&
         cvd5 <= 47 &&
-        roomDnPct >= slPct * 1.0) {
-        const score = Math.min(95, Math.round(68 + (volRatio1 - 1.2) * 10 + (50 - cvd1) * 0.7));
+        roomDnPct >= slPct * 0.9) {
+        const score = Math.min(95, Math.round(70 + (volRatio1 - 1.1) * 10 + (50 - cvd1) * 0.7));
         if (score >= 70) {
             return {
                 symbol,
@@ -261,6 +260,59 @@ export function evaluateQuantScalpSetup(params) {
                 reason: `🎯 Pullback EMA21 + Gatillo 1m Bajista (Score ${score}/100): Vol 1m ${volRatio1.toFixed(1)}x, ${(100 - cvd1).toFixed(0)}% ventas, ${btcRegime.summary}. SL ATR -${slPct}%.`,
             };
         }
+    }
+    // SETUP 3: Impulso de Volumen + Flujo Real (5m + 1m alineados, sin sobrecompra extrema)
+    const hi6 = Math.max(...k5.slice(i - 6, i).map((x) => x.h));
+    const lo6 = Math.min(...k5.slice(i - 6, i).map((x) => x.l));
+    if (btcRegime.bullOk &&
+        c5.c > hi6 * 0.9995 &&
+        c5.c > c5.o &&
+        volRatio5 >= 1.35 &&
+        cvd5 >= 58 &&
+        rsi5 >= 45 &&
+        rsi5 <= 65 &&
+        c1Up &&
+        upWick5 < 0.35) {
+        const score = Math.min(96, Math.round(72 + (volRatio5 - 1.35) * 10 + (cvd5 - 58) * 0.6));
+        return {
+            symbol,
+            side: "LONG",
+            pattern: "SQUEEZE_BREAKOUT",
+            score,
+            curPrice: c5.c,
+            atrPct: Number(atrPct.toFixed(3)),
+            slPct,
+            tpPct,
+            volRatio: Number(volRatio5.toFixed(2)),
+            cvd5m: Number(cvd5.toFixed(1)),
+            rsi5m: Number(rsi5.toFixed(1)),
+            reason: `🚀 Ruptura de Flujo Alcista (Score ${score}/100): Vol ${volRatio5.toFixed(1)}x, CVD ${cvd5.toFixed(0)}%, ${btcRegime.summary}. SL ATR -${slPct}%.`,
+        };
+    }
+    if (btcRegime.bearOk &&
+        c5.c < lo6 * 1.0005 &&
+        c5.c < c5.o &&
+        volRatio5 >= 1.35 &&
+        cvd5 <= 42 &&
+        rsi5 >= 35 &&
+        rsi5 <= 55 &&
+        c1Dn &&
+        lowWick5 < 0.35) {
+        const score = Math.min(96, Math.round(72 + (volRatio5 - 1.35) * 10 + (42 - cvd5) * 0.6));
+        return {
+            symbol,
+            side: "SHORT",
+            pattern: "SQUEEZE_BREAKOUT",
+            score,
+            curPrice: c5.c,
+            atrPct: Number(atrPct.toFixed(3)),
+            slPct,
+            tpPct,
+            volRatio: Number(volRatio5.toFixed(2)),
+            cvd5m: Number(cvd5.toFixed(1)),
+            rsi5m: Number(rsi5.toFixed(1)),
+            reason: `🚀 Ruptura de Flujo Bajista (Score ${score}/100): Vol ${volRatio5.toFixed(1)}x, ${(100 - cvd5).toFixed(0)}% ventas, ${btcRegime.summary}. SL ATR -${slPct}%.`,
+        };
     }
     return null;
 }
