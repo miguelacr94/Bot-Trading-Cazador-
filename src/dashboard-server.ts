@@ -8,6 +8,12 @@ import { Spot } from "@binance/connector";
 import { computeRealizedPnl, PNL_SYMBOLS, PnlSummary } from "./pnl.js";
 import { marketRangesManager } from "./market-ranges.js";
 import { TelegramNotifier } from "./notifier.js";
+import {
+  evaluateBtcRegime,
+  evaluateQuantScalpSetup,
+  parseBinanceKlines,
+  QuantScalpSignal,
+} from "./scalping-quant.js";
 
 dotenv.config();
 
@@ -1984,6 +1990,262 @@ export class DashboardServer {
   }
 
   private simLock: Promise<void> = Promise.resolve();
+  private lastSimSlCooldownBySymbol: Record<string, number> = {};
+
+  private async fetchFuturesKlinesParsed(sym: string, tf: string, limit = 70) {
+    try {
+      const r = await fetch(
+        `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${limit}`,
+        { signal: AbortSignal.timeout(4000) },
+      );
+      const d = await r.json();
+      if (Array.isArray(d) && d.length > 0) return parseBinanceKlines(d);
+    } catch {}
+    try {
+      const r2 = await fetch(
+        `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${limit}`,
+        { signal: AbortSignal.timeout(4000) },
+      );
+      const d2 = await r2.json();
+      if (Array.isArray(d2) && d2.length > 0) return parseBinanceKlines(d2);
+    } catch {}
+    return [];
+  }
+
+  private async getQuantScalpUniverse(): Promise<{ scanSet: string[]; hotCoins: any[] }> {
+    const watchSyms = [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT",
+      "XRPUSDT",
+      "DOGEUSDT",
+      "BNBUSDT",
+      "AVAXUSDT",
+      "SUIUSDT",
+      "ADAUSDT",
+      "LINKUSDT",
+    ];
+    let hotCoins: any[] = this.cachedHotFuturesCoins.list || [];
+    if (Date.now() - this.cachedHotFuturesCoins.ts > 20000 || hotCoins.length === 0) {
+      try {
+        const rAll = await fetch("https://fapi.binance.com/fapi/v1/ticker/24hr", {
+          signal: AbortSignal.timeout(4500),
+        });
+        const allTickers = await rAll.json();
+        if (Array.isArray(allTickers)) {
+          const excluded = new Set([
+            "USDCUSDT",
+            "FDUSDUSDT",
+            "TUSDUSDT",
+            "USDPUSDT",
+            "BUSDUSDT",
+            "BTCDOMUSDT",
+            "DEFIUSDT",
+          ]);
+          hotCoins = allTickers
+            .filter((t: any) => {
+              const sym = String(t.symbol || "");
+              if (!sym.endsWith("USDT") || sym.includes("_") || excluded.has(sym))
+                return false;
+              const vol = parseFloat(t.quoteVolume || "0");
+              const hi = parseFloat(t.highPrice || "0");
+              const lo = parseFloat(t.lowPrice || "0");
+              const chg = Math.abs(parseFloat(t.priceChangePercent || "0"));
+              // Descartar bombas extremas (>35% en 24h) para riesgo medio sano
+              return vol >= 80_000_000 && hi > lo && lo > 0 && chg <= 35;
+            })
+            .map((t: any) => {
+              const price = parseFloat(t.lastPrice || "0");
+              const hi = parseFloat(t.highPrice || "0");
+              const lo = parseFloat(t.lowPrice || "0");
+              const chg24h = parseFloat(t.priceChangePercent || "0");
+              const range24hPct = ((hi - lo) / lo) * 100;
+              const volumeM = parseFloat(t.quoteVolume || "0") / 1_000_000;
+              const score = range24hPct * 0.7 + Math.abs(chg24h) * 0.6;
+              return {
+                symbol: t.symbol,
+                price,
+                chg24h: Number(chg24h.toFixed(1)),
+                range24hPct: Number(range24hPct.toFixed(1)),
+                volumeM: Math.round(volumeM),
+                score,
+              };
+            })
+            .sort((a: any, b: any) => b.score - a.score)
+            .slice(0, 6);
+          this.cachedHotFuturesCoins = { ts: Date.now(), list: hotCoins };
+        }
+      } catch {}
+    }
+    const scanSet = Array.from(
+      new Set([...watchSyms, ...hotCoins.slice(0, 4).map((c: any) => c.symbol)]),
+    );
+    return { scanSet, hotCoins };
+  }
+
+  private async findBestQuantScalpSignal(
+    openSymbols: Set<string>,
+    inverseMode: boolean,
+  ): Promise<{ bestSignal: any; scanSet: string[]; hotCoins: any[] }> {
+    const { scanSet, hotCoins } = await this.getQuantScalpUniverse();
+    const btc5 = await this.fetchFuturesKlinesParsed("BTCUSDT", "5m", 60);
+    const btcRegime = evaluateBtcRegime(btc5);
+
+    const nowMs = Date.now();
+    const candidates: (QuantScalpSignal & { originalSide: "LONG" | "SHORT"; isInverse: boolean })[] = [];
+
+    await Promise.all(
+      scanSet.map(async (sym) => {
+        if (openSymbols.has(sym)) return;
+        const slCoolUntil = this.lastSimSlCooldownBySymbol[sym] || 0;
+        if (nowMs < slCoolUntil) return; // 15-min cooldown tras SL
+        try {
+          const [k15, k5, k1] = await Promise.all([
+            this.fetchFuturesKlinesParsed(sym, "15m", 40),
+            this.fetchFuturesKlinesParsed(sym, "5m", 65),
+            this.fetchFuturesKlinesParsed(sym, "1m", 25),
+          ]);
+          const sig = evaluateQuantScalpSetup({
+            symbol: sym,
+            k15,
+            k5,
+            k1,
+            btcRegime,
+          });
+          if (sig && sig.score >= 70) {
+            const finalSide: "LONG" | "SHORT" = inverseMode
+              ? sig.side === "LONG"
+                ? "SHORT"
+                : "LONG"
+              : sig.side;
+            candidates.push({
+              ...sig,
+              side: finalSide,
+              originalSide: sig.side,
+              isInverse: inverseMode,
+              reason: inverseMode
+                ? `🔄 MODO INVERSO (${sig.side}→${finalSide}): ${sig.reason}`
+                : sig.reason,
+            });
+          }
+        } catch {}
+      }),
+    );
+
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0] || null;
+    return { bestSignal: best, scanSet, hotCoins };
+  }
+
+  /**
+   * Escáner 24/7 en segundo plano para Auto-Entradas Cuantitativas (corre incluso con el navegador cerrado).
+   */
+  private async scanAndAutoEnterQuantScalp(): Promise<void> {
+    const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
+    const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
+    let st: any = { isSimulated: true, virtualBalanceUsdt: 10, defaultMarginPerTrade: 2.5, defaultLeverage: 5 };
+    if (fs.existsSync(futStateF)) {
+      try { st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) }; } catch {}
+    }
+    if (!st.autoEntryManualExit || st.isSimulated === false) return;
+
+    let openPositions: any[] = [];
+    if (fs.existsSync(futPosF)) {
+      try { openPositions = JSON.parse(fs.readFileSync(futPosF, "utf-8")); } catch {}
+    }
+    const maxSemiAutoPositions = 2;
+    if (openPositions.length >= maxSemiAutoPositions) return;
+
+    const openSet = new Set(openPositions.map((p: any) => p.symbol));
+    const { bestSignal } = await this.findBestQuantScalpSignal(openSet, !!st.autoEntryInverse);
+    if (!bestSignal) return;
+
+    const nowMs = Date.now();
+    const lastSymTs = this.lastAutoEntryBySymbol[bestSignal.symbol] || 0;
+    if (nowMs - lastSymTs < 120_000) return;
+
+    const marginUsdt = Math.max(
+      1,
+      Math.min(500, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5),
+    );
+    const leverage = Math.max(
+      1,
+      Math.min(20, parseInt(String(st.autoEntryLeverage || st.defaultLeverage || 5), 10) || 5),
+    );
+    const slPct = bestSignal.slPct || 0.85;
+    const tpPct = bestSignal.tpPct || Number((slPct * 1.55).toFixed(2));
+    const notional = marginUsdt * leverage;
+    const openFee = notional * 0.0005;
+    const entryP = bestSignal.curPrice;
+    if (entryP <= 0) return;
+
+    const stopLossPrice =
+      bestSignal.side === "LONG" ? entryP * (1 - slPct / 100) : entryP * (1 + slPct / 100);
+    const tpPrice =
+      bestSignal.side === "LONG" ? entryP * (1 + tpPct / 100) : entryP * (1 - tpPct / 100);
+
+    const newPos = {
+      id: `sim_auto_${bestSignal.symbol}_${nowMs}`,
+      symbol: bestSignal.symbol,
+      side: bestSignal.side,
+      entryPrice: entryP,
+      marginUsdt,
+      leverage,
+      notionalUsdt: notional,
+      openFeeUsdt: Number(openFee.toFixed(4)),
+      contracts: notional / entryP,
+      stopLossPrice,
+      stopLossPct: slPct,
+      trailingTriggerPrice: tpPrice,
+      trailingTriggerPct: tpPct,
+      trailingCallbackPct: 0.22,
+      trailingActive: false,
+      peakPrice: entryP,
+      trailingStopPrice: null,
+      openTime: nowMs,
+      status: "OPEN",
+      manualExitOnly: true,
+      rationale: `🤖 Quant ${bestSignal.pattern === "SQUEEZE_BREAKOUT" ? "Squeeze" : "Pullback 1m"} (${bestSignal.score}/100 | SL ATR -${slPct}%)`,
+    };
+
+    let opened = false;
+    await this.withSimLock(() => {
+      let latestPos: any[] = [];
+      if (fs.existsSync(futPosF)) {
+        try { latestPos = JSON.parse(fs.readFileSync(futPosF, "utf-8")); } catch {}
+      }
+      if (latestPos.length >= maxSemiAutoPositions || latestPos.some((p) => p.symbol === bestSignal.symbol)) {
+        return;
+      }
+      let latestSt: any = { ...st };
+      if (fs.existsSync(futStateF)) {
+        try { latestSt = { ...latestSt, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) }; } catch {}
+      }
+      if ((latestSt.virtualBalanceUsdt ?? 0) < marginUsdt + openFee) return;
+      latestPos.push(newPos);
+      latestSt.isSimulated = true;
+      latestSt.virtualBalanceUsdt = Number(((latestSt.virtualBalanceUsdt ?? 10) - marginUsdt - openFee).toFixed(4));
+      fs.writeFileSync(futPosF, JSON.stringify(latestPos, null, 2), "utf-8");
+      fs.writeFileSync(futStateF, JSON.stringify(latestSt, null, 2), "utf-8");
+      opened = true;
+      this.persistFuturesSimToCloud();
+    });
+
+    if (opened) {
+      this.lastAutoEntryBySymbol[bestSignal.symbol] = nowMs;
+      const sideEmoji = newPos.side === "LONG" ? "🟢" : "🔴";
+      this.notifier
+        .send(
+          `🤖 ⚡ <b>AUTO-ENTRADA QUANT 24/7 (SIMULADOR)</b>\n\n` +
+            `• Moneda: <b>${newPos.symbol}</b> ${sideEmoji} <b>${newPos.side} ${leverage}x</b>\n` +
+            `• Entrada: <code>$${entryP.toFixed(4)}</code> | Margen: <b>$${marginUsdt.toFixed(2)} USDT</b>\n` +
+            `• 🛡️ Stop-Loss ATR: <code>$${stopLossPrice.toFixed(4)}</code> (-${slPct}%)\n` +
+            `• 🏆 Meta Trailing TP: <code>$${tpPrice.toFixed(4)}</code> (+${tpPct}%)\n` +
+            `• 📊 ${bestSignal.reason}`,
+        )
+        .catch(() => {});
+    }
+  }
 
   private withSimLock<T>(fn: () => Promise<T> | T): Promise<T> {
     const prev = this.simLock;
@@ -2002,19 +2264,31 @@ export class DashboardServer {
 
   private persistFuturesSimToCloud(): void {
     try {
-      const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
+      const futPosF = path.resolve(
+        process.cwd(),
+        ".futures-sim-positions.json",
+      );
       const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
-      const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
+      const futTradesF = path.resolve(
+        process.cwd(),
+        ".futures-sim-trades.json",
+      );
       const state = fs.existsSync(futStateF)
         ? JSON.parse(fs.readFileSync(futStateF, "utf-8"))
-        : { isSimulated: true, virtualBalanceUsdt: 10, startingBalanceUsdt: 10 };
+        : {
+            isSimulated: true,
+            virtualBalanceUsdt: 10,
+            startingBalanceUsdt: 10,
+          };
       const positions = fs.existsSync(futPosF)
         ? JSON.parse(fs.readFileSync(futPosF, "utf-8"))
         : [];
       const trades = fs.existsSync(futTradesF)
         ? JSON.parse(fs.readFileSync(futTradesF, "utf-8"))
         : [];
-      supabaseDb.saveFuturesSimSnapshot({ state, positions, trades }).catch(() => {});
+      supabaseDb
+        .saveFuturesSimSnapshot({ state, positions, trades })
+        .catch(() => {});
     } catch {}
   }
 
@@ -2023,12 +2297,33 @@ export class DashboardServer {
       const snap = await supabaseDb.loadFuturesSimSnapshot();
       if (!snap || !snap.state) return;
       await this.withSimLock(() => {
-        const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
-        const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
-        const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
-        fs.writeFileSync(futStateF, JSON.stringify(snap.state, null, 2), "utf-8");
-        fs.writeFileSync(futPosF, JSON.stringify(snap.positions || [], null, 2), "utf-8");
-        fs.writeFileSync(futTradesF, JSON.stringify(snap.trades || [], null, 2), "utf-8");
+        const futPosF = path.resolve(
+          process.cwd(),
+          ".futures-sim-positions.json",
+        );
+        const futStateF = path.resolve(
+          process.cwd(),
+          ".futures-sim-state.json",
+        );
+        const futTradesF = path.resolve(
+          process.cwd(),
+          ".futures-sim-trades.json",
+        );
+        fs.writeFileSync(
+          futStateF,
+          JSON.stringify(snap.state, null, 2),
+          "utf-8",
+        );
+        fs.writeFileSync(
+          futPosF,
+          JSON.stringify(snap.positions || [], null, 2),
+          "utf-8",
+        );
+        fs.writeFileSync(
+          futTradesF,
+          JSON.stringify(snap.trades || [], null, 2),
+          "utf-8",
+        );
         console.log(
           `☁️ [SUPABASE SIM] Estado restaurado desde nube: Balance $${Number(snap.state.virtualBalanceUsdt ?? 10).toFixed(3)} | ${(snap.positions || []).length} abiertas | ${(snap.trades || []).length} cerradas.`,
         );
@@ -2047,6 +2342,7 @@ export class DashboardServer {
     every("prices", 2000, () => this.refreshPrices());
     every("hunting", 3000, () => this.refreshHuntingTelemetry());
     every("simScalpExitManager", 5000, () => this.manageSimScalpExits());
+    every("simQuantAutoEntry", 20000, () => this.scanAndAutoEnterQuantScalp());
     every("ranges", 30000, async () => {
       try {
         await marketRangesManager.getMarketRanges([
@@ -2087,11 +2383,14 @@ export class DashboardServer {
     } catch {
       return;
     }
-    if (!Array.isArray(snapshotPositions) || snapshotPositions.length === 0) return;
+    if (!Array.isArray(snapshotPositions) || snapshotPositions.length === 0)
+      return;
 
     // 1. Obtener precios en vivo FUERA del lock para no bloquear aperturas/cierres
     const livePriceMap: Record<string, number> = {};
-    const syms = Array.from(new Set(snapshotPositions.map((p) => p.symbol).filter(Boolean)));
+    const syms = Array.from(
+      new Set(snapshotPositions.map((p) => p.symbol).filter(Boolean)),
+    );
     await Promise.all(
       syms.map(async (sym) => {
         let curP = 0;
@@ -2172,15 +2471,22 @@ export class DashboardServer {
         const netPnl = grossPnl - openFee - exitFee;
         const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
 
-        // 1. Verificar Stop-Loss (o Breakeven asegurado) / Liquidación
+        // 1. Verificar Stop-Loss (o Breakeven asegurado) / Liquidación / Time-Stop Anti-Lateralidad (30 min)
         const hitSl =
           pos.stopLossPrice > 0 &&
           (pos.side === "LONG"
             ? curP <= pos.stopLossPrice
             : curP >= pos.stopLossPrice);
         const hitLiq = roePct <= -90;
-        if (hitSl || hitLiq) {
+        const openAgeMin = (nowMs - (pos.openTime || nowMs)) / 60000;
+        const hitTimeStop =
+          openAgeMin >= 30 && Math.abs(pctMove * 100) < 0.25 && !pos.trailingActive;
+        if (hitSl || hitLiq || hitTimeStop) {
           const isProfitLock = netPnl >= 0;
+          if (hitSl && !isProfitLock) {
+            // Cooldown de 15 minutos en la moneda si acaba de cerrar por Stop-Loss
+            this.lastSimSlCooldownBySymbol[pos.symbol] = nowMs + 15 * 60_000;
+          }
           const closedTrade = {
             id: pos.id,
             symbol: pos.symbol,
@@ -2196,7 +2502,7 @@ export class DashboardServer {
               1,
               Math.round((nowMs - pos.openTime) / 60000),
             ),
-            exitReason: isProfitLock ? "TRAILING_TP" : "STOP_LOSS",
+            exitReason: isProfitLock ? "TRAILING_TP" : (hitTimeStop ? "TIME_STOP" : "STOP_LOSS"),
             grossPnlUsdt: Number(grossPnl.toFixed(4)),
             feesUsdt: Number((openFee + exitFee).toFixed(4)),
             netPnlUsdt: Number(netPnl.toFixed(4)),
@@ -2207,35 +2513,43 @@ export class DashboardServer {
             creditBack: pos.marginUsdt + grossPnl - exitFee,
             reasonLabel: isProfitLock
               ? "🔒 BREAKEVEN ASEGURADO"
-              : "🛑 STOP-LOSS AUTOMÁTICO",
+              : (hitTimeStop ? "⏱️ TIME-STOP ANTI-LATERALIDAD (30m)" : "🛑 STOP-LOSS ATR AUTOMÁTICO"),
           });
           dirtyPositions = true;
           continue;
         }
 
         // 2. Calcular umbral dinámico para que el Trailing TP SIEMPRE cierre POR ENCIMA del Stop-Loss (R:R >= 1.25:1)
-        const slPctEff = pos.stopLossPct && pos.stopLossPct > 0 ? pos.stopLossPct : 0.8;
+        const slPctEff =
+          pos.stopLossPct && pos.stopLossPct > 0 ? pos.stopLossPct : 0.8;
         const slRoeRisk = slPctEff * (pos.leverage || 5) + 0.5;
-        const breakevenTriggerRoe = Math.max(2.5, Number((slRoeRisk * 0.65).toFixed(2)));
-        const trailingTriggerRoe = Math.max(5.0, Number((slRoeRisk * 1.25).toFixed(2)));
+        const breakevenTriggerRoe = Math.max(
+          2.5,
+          Number((slRoeRisk * 0.65).toFixed(2)),
+        );
+        const trailingTriggerRoe = Math.max(
+          5.0,
+          Number((slRoeRisk * 1.25).toFixed(2)),
+        );
 
         // Auto-Breakeven: protege la operación en positivo (+0.30% precio ≈ +1.0% ROE neto a 5x)
         if (!pos.breakevenLocked && roePct >= breakevenTriggerRoe) {
           pos.breakevenLocked = true;
-          pos.stopLossPrice = pos.side === "LONG"
-            ? pos.entryPrice * 1.0030
-            : pos.entryPrice * 0.9970;
+          pos.stopLossPrice =
+            pos.side === "LONG"
+              ? pos.entryPrice * 1.003
+              : pos.entryPrice * 0.997;
           dirtyPositions = true;
           notificationsToSend.push(
             `🔒 <b>BREAKEVEN ACTIVADO (SCALPING SIM)</b>\n\n` +
-            `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
-            `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
-            `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida; meta Trailing TP > +${trailingTriggerRoe.toFixed(1)}% ROE).`,
+              `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
+              `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
+              `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida; meta Trailing TP > +${trailingTriggerRoe.toFixed(1)}% ROE).`,
           );
         }
 
         // 3. Trailing Take Profit automático SIEMPRE superior al Stop-Loss (R:R >= 1.25:1, callback 0.20% precio)
-        const cb = 0.0020;
+        const cb = 0.002;
         if (!pos.trailingActive && roePct >= trailingTriggerRoe) {
           pos.trailingActive = true;
           pos.peakPrice = curP;
@@ -4245,115 +4559,24 @@ export class DashboardServer {
               } catch {}
             }
 
-            // 2. Escanear pares base + Top 6 calientes del día (12 mercados) buscando la mejor oportunidad alineada (15m + 5m)
-            const scanSet = Array.from(
-              new Set([
-                ...watchSyms,
-                ...hotCoins.slice(0, 6).map((c: any) => c.symbol),
-              ]),
-            );
+            // 2. Escanear universo Quant (10 pares nobles + Top 4 volátiles sanas, sin bombas >35%)
             const openSet = new Set(openPositions.map((p: any) => p.symbol));
             const inverseMode = !!st.autoEntryInverse;
-            const signals: any[] = [];
-            for (const sym of scanSet) {
-              if (openSet.has(sym)) continue;
-              try {
-                const [k15, k5] = await Promise.all([
-                  fetchKlines(sym, "15m"),
-                  fetchKlines(sym, "5m"),
-                ]);
-                if (k15.length < 20 || k5.length < 20) continue;
-                const m15 = calcMetrics(k15);
-                const m5 = calcMetrics(k5);
-
-                // LONG limpio (sin comprar techos sobreextendidos):
-                // 15m tendencia alcista sana (+0.08% a +1.2% > EMA20) + 5m cerca de soporte EMA20 (-0.25% a +0.35%) + sin mecha de rechazo (< 38%) + RSI 36-58 + CVD >= 54%
-                if (
-                  m15.emaDiffPct >= 0.08 &&
-                  m15.emaDiffPct <= 1.2 &&
-                  m5.emaDiffPct >= -0.25 &&
-                  m5.emaDiffPct <= 0.35 &&
-                  m5.upperWickRatio < 0.38 &&
-                  m5.rsi >= 36 &&
-                  m5.rsi <= 58 &&
-                  m5.isGreen &&
-                  m5.cvd >= 54
-                ) {
-                  // Premiar entradas cerca de EMA20 con flujo real (NO monedas ya disparadas +4%)
-                  const pullbackBonus = Math.max(
-                    0,
-                    10 - Math.abs(m5.emaDiffPct) * 20,
-                  );
-                  const score =
-                    pullbackBonus + (m5.cvd - 50) * 1.8 + (58 - m5.rsi) * 0.5;
-                  const execSide: "LONG" | "SHORT" = inverseMode
-                    ? "SHORT"
-                    : "LONG";
-                  signals.push({
-                    symbol: sym,
-                    side: execSide,
-                    originalSide: "LONG",
-                    isInverse: inverseMode,
-                    curPrice: m5.cur,
-                    score,
-                    reason: inverseMode
-                      ? `🔄 MODO INVERSO (Señal original LONG → ejecutando SHORT): 15m +${m15.emaDiffPct.toFixed(2)}% > EMA20, 5m cerca de EMA20 (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}%).`
-                      : `Tendencia 15m alcista sana (+${m15.emaDiffPct.toFixed(2)}%) + pullback limpio en EMA20 5m (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}% compras).`,
-                    suggestedMargin: Math.min(
-                      st.virtualBalanceUsdt || 2.5,
-                      st.defaultMarginPerTrade || 2.5,
-                    ),
-                    suggestedLeverage: st.defaultLeverage || 5,
-                    suggestedSlPct: 1.5,
-                    suggestedTpPct: 2.0,
-                  });
+            const quantRes = await this.findBestQuantScalpSignal(openSet, inverseMode);
+            hotCoins = quantRes.hotCoins;
+            const scanSet = quantRes.scanSet;
+            const bestSignal = quantRes.bestSignal
+              ? {
+                  ...quantRes.bestSignal,
+                  suggestedMargin: Math.min(
+                    st.virtualBalanceUsdt || 2.5,
+                    st.defaultMarginPerTrade || 2.5,
+                  ),
+                  suggestedLeverage: st.defaultLeverage || 5,
+                  suggestedSlPct: quantRes.bestSignal.slPct,
+                  suggestedTpPct: quantRes.bestSignal.tpPct,
                 }
-                // SHORT limpio (sin vender pisos sobreextendidos):
-                // 15m tendencia bajista sana (-0.08% a -1.2% < EMA20) + 5m cerca de resistencia EMA20 (-0.35% a +0.25%) + sin mecha inferior de compra (< 38%) + RSI 42-64 + CVD <= 46%
-                else if (
-                  m15.emaDiffPct <= -0.08 &&
-                  m15.emaDiffPct >= -1.2 &&
-                  m5.emaDiffPct >= -0.35 &&
-                  m5.emaDiffPct <= 0.25 &&
-                  m5.lowerWickRatio < 0.38 &&
-                  m5.rsi >= 42 &&
-                  m5.rsi <= 64 &&
-                  !m5.isGreen &&
-                  m5.cvd <= 46
-                ) {
-                  const pullbackBonus = Math.max(
-                    0,
-                    10 - Math.abs(m5.emaDiffPct) * 20,
-                  );
-                  const score =
-                    pullbackBonus + (50 - m5.cvd) * 1.8 + (m5.rsi - 42) * 0.5;
-                  const execSide: "LONG" | "SHORT" = inverseMode
-                    ? "LONG"
-                    : "SHORT";
-                  signals.push({
-                    symbol: sym,
-                    side: execSide,
-                    originalSide: "SHORT",
-                    isInverse: inverseMode,
-                    curPrice: m5.cur,
-                    score,
-                    reason: inverseMode
-                      ? `🔄 MODO INVERSO (Señal original SHORT → ejecutando LONG): 15m ${m15.emaDiffPct.toFixed(2)}% < EMA20, 5m cerca de EMA20 (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`
-                      : `Tendencia 15m bajista sana (${m15.emaDiffPct.toFixed(2)}%) + rechazo limpio en EMA20 5m (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`,
-                    suggestedMargin: Math.min(
-                      st.virtualBalanceUsdt || 2.5,
-                      st.defaultMarginPerTrade || 2.5,
-                    ),
-                    suggestedLeverage: st.defaultLeverage || 5,
-                    suggestedSlPct: 1.5,
-                    suggestedTpPct: 2.0,
-                  });
-                }
-              } catch {}
-            }
-
-            signals.sort((a, b) => b.score - a.score);
-            const bestSignal = signals.length > 0 ? signals[0] : null;
+              : null;
 
             // 3. MODO SEMI-AUTOMÁTICO (100% SIMULADOR): Bot entra automáticamente, Usuario decide cuándo salir
             let autoEntered: any = null;
@@ -4391,25 +4614,18 @@ export class DashboardServer {
                   ) || 5,
                 ),
               );
-              const slPct = Math.max(
-                0.4,
-                Math.min(
-                  2.0,
-                  parseFloat(String(st.autoEntrySlPct || 0.8)) || 0.8,
-                ),
-              );
-              const rawTpPct = Math.max(
-                0.8,
-                Math.min(
-                  15,
-                  parseFloat(String(st.autoEntryTpPct || 1.5)) || 1.5,
-                ),
-              );
-              // Invariante R:R positivo: TP SIEMPRE >= 1.5x del SL (ganancia siempre por encima del SL)
-              const tpPct = Math.max(
-                rawTpPct,
-                Number((slPct * 1.5).toFixed(2)),
-              );
+              const slPct =
+                bestSignal.slPct ||
+                Math.max(
+                  0.6,
+                  Math.min(
+                    1.5,
+                    parseFloat(String(st.autoEntrySlPct || 0.85)) || 0.85,
+                  ),
+                );
+              const tpPct =
+                bestSignal.tpPct ||
+                Math.max(1.25, Number((slPct * 1.55).toFixed(2)));
               const notional = marginUsdt * leverage;
               const openFee = notional * 0.0005;
 
@@ -4456,7 +4672,9 @@ export class DashboardServer {
                 await this.withSimLock(() => {
                   let latestPos: any[] = [];
                   if (fs.existsSync(futPosF)) {
-                    try { latestPos = JSON.parse(fs.readFileSync(futPosF, "utf-8")); } catch {}
+                    try {
+                      latestPos = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
+                    } catch {}
                   }
                   if (
                     latestPos.length >= maxSemiAutoPositions ||
@@ -4466,55 +4684,73 @@ export class DashboardServer {
                   }
                   let latestSt: any = { ...st };
                   if (fs.existsSync(futStateF)) {
-                    try { latestSt = { ...latestSt, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) }; } catch {}
+                    try {
+                      latestSt = {
+                        ...latestSt,
+                        ...JSON.parse(fs.readFileSync(futStateF, "utf-8")),
+                      };
+                    } catch {}
                   }
-                  if ((latestSt.virtualBalanceUsdt ?? 0) < marginUsdt + openFee) return;
+                  if ((latestSt.virtualBalanceUsdt ?? 0) < marginUsdt + openFee)
+                    return;
                   latestPos.push(newPos);
                   latestSt.isSimulated = true;
                   latestSt.virtualBalanceUsdt = Number(
-                    ((latestSt.virtualBalanceUsdt ?? 10) - marginUsdt - openFee).toFixed(4),
+                    (
+                      (latestSt.virtualBalanceUsdt ?? 10) -
+                      marginUsdt -
+                      openFee
+                    ).toFixed(4),
                   );
-                  fs.writeFileSync(futPosF, JSON.stringify(latestPos, null, 2), "utf-8");
-                  fs.writeFileSync(futStateF, JSON.stringify(latestSt, null, 2), "utf-8");
+                  fs.writeFileSync(
+                    futPosF,
+                    JSON.stringify(latestPos, null, 2),
+                    "utf-8",
+                  );
+                  fs.writeFileSync(
+                    futStateF,
+                    JSON.stringify(latestSt, null, 2),
+                    "utf-8",
+                  );
                   st = latestSt;
                   openPositions = latestPos;
                   autoOpenedOk = true;
                   this.persistFuturesSimToCloud();
                 });
                 if (autoOpenedOk) {
-                this.lastAutoEntryBySymbol[bestSignal.symbol] = nowMs;
+                  this.lastAutoEntryBySymbol[bestSignal.symbol] = nowMs;
 
-                liveOpenPositions.push({
-                  ...newPos,
-                  curPrice: entryP,
-                  priceMovePct: 0,
-                  floatingPnlUsdt: Number((-openFee * 2).toFixed(4)),
-                  floatingRoePct: Number(
-                    (((-openFee * 2) / marginUsdt) * 100).toFixed(2),
-                  ),
-                });
-                autoEntered = {
-                  id: newPos.id,
-                  symbol: newPos.symbol,
-                  side: newPos.side,
-                  entryPrice: entryP,
-                  leverage,
-                  marginUsdt,
-                  reason: bestSignal.reason,
-                };
+                  liveOpenPositions.push({
+                    ...newPos,
+                    curPrice: entryP,
+                    priceMovePct: 0,
+                    floatingPnlUsdt: Number((-openFee * 2).toFixed(4)),
+                    floatingRoePct: Number(
+                      (((-openFee * 2) / marginUsdt) * 100).toFixed(2),
+                    ),
+                  });
+                  autoEntered = {
+                    id: newPos.id,
+                    symbol: newPos.symbol,
+                    side: newPos.side,
+                    entryPrice: entryP,
+                    leverage,
+                    marginUsdt,
+                    reason: bestSignal.reason,
+                  };
 
-                const sideEmoji = newPos.side === "LONG" ? "🟢" : "🔴";
-                this.notifier
-                  .send(
-                    `🤖 ⚡ <b>NUEVA AUTO-ENTRADA SCALPING (SIMULADOR)</b>\n\n` +
-                      `• Moneda: <b>${newPos.symbol}</b> ${sideEmoji} <b>${newPos.side} ${leverage}x</b>\n` +
-                      `• Entrada: <code>$${entryP.toFixed(4)}</code> | Margen: <b>$${marginUsdt.toFixed(2)} USDT</b>\n` +
-                      `• 🛡️ Stop-Loss automático: <code>$${stopLossPrice.toFixed(4)}</code> (-${slPct}%)\n` +
-                      `• 🎯 Referencia TP (salida manual): <code>$${tpPrice.toFixed(4)}</code> (+${tpPct}%)\n` +
-                      `• 📊 Motivo: ${bestSignal.reason}\n\n` +
-                      `👉 Abre el dashboard para vigilar y cobrar cuando quieras.`,
-                  )
-                  .catch(() => {});
+                  const sideEmoji = newPos.side === "LONG" ? "🟢" : "🔴";
+                  this.notifier
+                    .send(
+                      `🤖 ⚡ <b>NUEVA AUTO-ENTRADA SCALPING (SIMULADOR)</b>\n\n` +
+                        `• Moneda: <b>${newPos.symbol}</b> ${sideEmoji} <b>${newPos.side} ${leverage}x</b>\n` +
+                        `• Entrada: <code>$${entryP.toFixed(4)}</code> | Margen: <b>$${marginUsdt.toFixed(2)} USDT</b>\n` +
+                        `• 🛡️ Stop-Loss automático: <code>$${stopLossPrice.toFixed(4)}</code> (-${slPct}%)\n` +
+                        `• 🎯 Referencia TP (salida manual): <code>$${tpPrice.toFixed(4)}</code> (+${tpPct}%)\n` +
+                        `• 📊 Motivo: ${bestSignal.reason}\n\n` +
+                        `👉 Abre el dashboard para vigilar y cobrar cuando quieras.`,
+                    )
+                    .catch(() => {});
                 }
               }
             }
