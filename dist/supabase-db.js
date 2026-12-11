@@ -353,6 +353,70 @@ export class SupabaseDbService {
             return false;
         }
     }
+    // --- PERSISTENCIA CLOUD DEL SIMULADOR DE SCALPING FUTUROS (Sobrevive reinicios/redeploys) ---
+    async loadFuturesSimSnapshot() {
+        if (!this.client)
+            return null;
+        try {
+            const { data, error } = await this.client
+                .from("strategy_controls")
+                .select("strategy_settings")
+                .eq("id", "futures_sim_state")
+                .maybeSingle();
+            if (error || !data || !data.strategy_settings)
+                return null;
+            const snap = data.strategy_settings;
+            if (!snap || typeof snap !== "object" || !snap.state)
+                return null;
+            return {
+                state: snap.state,
+                positions: Array.isArray(snap.positions) ? snap.positions : [],
+                trades: Array.isArray(snap.trades) ? snap.trades : []
+            };
+        }
+        catch (err) {
+            console.error("Error cargando futures_sim_state desde Supabase:", err.message);
+            return null;
+        }
+    }
+    async saveFuturesSimSnapshot(snapshot) {
+        if (!this.client)
+            return false;
+        try {
+            const record = {
+                id: "futures_sim_state",
+                strategies: {},
+                allocations: {},
+                base_allocations: {},
+                strategy_settings: {
+                    state: snapshot.state,
+                    positions: snapshot.positions || [],
+                    trades: (snapshot.trades || []).slice(-100),
+                    updatedAt: Date.now()
+                },
+                suggestions: [],
+                trailing_callbacks: {},
+                recovery_tracker: {},
+                stop_loss_enabled: false,
+                stop_loss_pct: 4.0,
+                timeframe: "5m",
+                cash_reserve_pct: 25.0,
+                updated_at: new Date().toISOString()
+            };
+            const { error } = await this.client
+                .from("strategy_controls")
+                .upsert(record, { onConflict: "id" });
+            if (error) {
+                console.error("Error guardando futures_sim_state en Supabase:", error.message);
+                return false;
+            }
+            return true;
+        }
+        catch (err) {
+            console.error("Excepción en saveFuturesSimSnapshot:", err.message);
+            return false;
+        }
+    }
     // --- MIGRACIÓN INICIAL DESDE ARCHIVOS JSON LOCALES ---
     async migrateAllLocalData() {
         const res = { closedTrades: 0, positions: 0, controls: false };
