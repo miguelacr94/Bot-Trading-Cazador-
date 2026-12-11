@@ -559,12 +559,23 @@ export class DashboardServer {
           this.futuresAvailable = parseFloat(fAcc.availableBalance || "0");
         }
 
-        // Sincronizar posiciones de futuros reales para el dashboard
+        // Sincronizar posiciones de futuros reales para el dashboard SOLO cuando NO está en Modo Simulación
+        let isSimModeNow = true;
+        try {
+          const stFile = path.resolve(process.cwd(), ".futures-sim-state.json");
+          if (fs.existsSync(stFile)) {
+            const stParsed = JSON.parse(fs.readFileSync(stFile, "utf-8"));
+            isSimModeNow = stParsed.isSimulated !== false;
+          }
+        } catch {}
+
         const fPosUrl = `https://fapi.binance.com/fapi/v2/positionRisk?${query}&signature=${signature}`;
-        const fPosRes = await fetch(fPosUrl, {
-          headers: { "X-MBX-APIKEY": apiKey },
-        });
-        if (fPosRes.ok) {
+        const fPosRes = isSimModeNow
+          ? null
+          : await fetch(fPosUrl, {
+              headers: { "X-MBX-APIKEY": apiKey },
+            });
+        if (fPosRes && fPosRes.ok) {
           const livePos: any[] = await fPosRes.json();
           if (Array.isArray(livePos)) {
             const activePos = livePos.filter(
@@ -580,7 +591,14 @@ export class DashboardServer {
                 existing = JSON.parse(fs.readFileSync(pFile, "utf-8"));
             } catch {}
             const activeSyms = new Set(activePos.map((p) => p.symbol));
-            existing = existing.filter((p) => activeSyms.has(p.symbol));
+            existing = existing.filter((p) => {
+              const isSimScalp =
+                !!p.manualExitOnly ||
+                (typeof p.id === "string" &&
+                  (p.id.startsWith("sim_manual_") ||
+                    p.id.startsWith("sim_auto_")));
+              return isSimScalp || activeSyms.has(p.symbol);
+            });
             for (const p of activePos) {
               const sym = p.symbol;
               const amt = parseFloat(p.positionAmt);
@@ -4388,7 +4406,10 @@ export class DashboardServer {
                 ),
               );
               // Invariante R:R positivo: TP SIEMPRE >= 1.5x del SL (ganancia siempre por encima del SL)
-              const tpPct = Math.max(rawTpPct, Number((slPct * 1.5).toFixed(2)));
+              const tpPct = Math.max(
+                rawTpPct,
+                Number((slPct * 1.5).toFixed(2)),
+              );
               const notional = marginUsdt * leverage;
               const openFee = notional * 0.0005;
 

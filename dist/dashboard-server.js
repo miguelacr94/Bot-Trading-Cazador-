@@ -494,12 +494,23 @@ export class DashboardServer {
                     this.futuresBalance = parseFloat(fAcc.totalWalletBalance || "0");
                     this.futuresAvailable = parseFloat(fAcc.availableBalance || "0");
                 }
-                // Sincronizar posiciones de futuros reales para el dashboard
+                // Sincronizar posiciones de futuros reales para el dashboard SOLO cuando NO está en Modo Simulación
+                let isSimModeNow = true;
+                try {
+                    const stFile = path.resolve(process.cwd(), ".futures-sim-state.json");
+                    if (fs.existsSync(stFile)) {
+                        const stParsed = JSON.parse(fs.readFileSync(stFile, "utf-8"));
+                        isSimModeNow = stParsed.isSimulated !== false;
+                    }
+                }
+                catch { }
                 const fPosUrl = `https://fapi.binance.com/fapi/v2/positionRisk?${query}&signature=${signature}`;
-                const fPosRes = await fetch(fPosUrl, {
-                    headers: { "X-MBX-APIKEY": apiKey },
-                });
-                if (fPosRes.ok) {
+                const fPosRes = isSimModeNow
+                    ? null
+                    : await fetch(fPosUrl, {
+                        headers: { "X-MBX-APIKEY": apiKey },
+                    });
+                if (fPosRes && fPosRes.ok) {
                     const livePos = await fPosRes.json();
                     if (Array.isArray(livePos)) {
                         const activePos = livePos.filter((p) => Math.abs(parseFloat(p.positionAmt || "0")) > 0);
@@ -511,7 +522,13 @@ export class DashboardServer {
                         }
                         catch { }
                         const activeSyms = new Set(activePos.map((p) => p.symbol));
-                        existing = existing.filter((p) => activeSyms.has(p.symbol));
+                        existing = existing.filter((p) => {
+                            const isSimScalp = !!p.manualExitOnly ||
+                                (typeof p.id === "string" &&
+                                    (p.id.startsWith("sim_manual_") ||
+                                        p.id.startsWith("sim_auto_")));
+                            return isSimScalp || activeSyms.has(p.symbol);
+                        });
                         for (const p of activePos) {
                             const sym = p.symbol;
                             const amt = parseFloat(p.positionAmt);
