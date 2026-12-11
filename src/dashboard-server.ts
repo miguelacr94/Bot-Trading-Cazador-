@@ -1567,6 +1567,7 @@ export class DashboardServer {
     every("cloudData", 5000, () => this.refreshCloudData());
     every("prices", 2000, () => this.refreshPrices());
     every("hunting", 3000, () => this.refreshHuntingTelemetry());
+    every("simScalpExitManager", 5000, () => this.manageSimScalpExits());
     every("ranges", 30000, async () => {
       try {
         await marketRangesManager.getMarketRanges([
@@ -1586,6 +1587,186 @@ export class DashboardServer {
       this.pnl && !this.authError ? Promise.resolve() : this.refreshPnl(),
     );
     every("pnlFull", 120000, () => this.refreshPnl());
+  }
+
+  /**
+   * Gestor Autónomo 24/7 de Salidas para Scalping Simulado (Paper Trading):
+   * Corre cada 5s en el servidor (incluso con el navegador cerrado).
+   * - Stop-Loss SIEMPRE activo (-1.5% precio / -7.5% ROE máx a 5x).
+   * - Auto-Breakeven al +2.0% ROE neto: mueve SL a +0.20% precio (+0.50% ROE asegurado).
+   * - Trailing Take Profit al +2.5% ROE neto: persigue el pico con callback 0.22% y cobra automáticamente.
+   */
+  private async manageSimScalpExits(): Promise<void> {
+    const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
+    const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
+    const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
+    if (!fs.existsSync(futPosF)) return;
+
+    let posArr: any[] = [];
+    try { posArr = JSON.parse(fs.readFileSync(futPosF, "utf-8")); } catch { return; }
+    if (!Array.isArray(posArr) || posArr.length === 0) return;
+
+    let st: any = { isSimulated: true, virtualBalanceUsdt: 10, startingBalanceUsdt: 10 };
+    if (fs.existsSync(futStateF)) {
+      try { st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) }; } catch {}
+    }
+    if (st.isSimulated === false) return;
+
+    let dirtyPositions = false;
+    const kept: any[] = [];
+    const closedItems: { trade: any; creditBack: number; reasonLabel: string }[] = [];
+
+    for (const pos of posArr) {
+      if (pos.status !== "OPEN") {
+        kept.push(pos);
+        continue;
+      }
+      let curP = this.prices[pos.symbol] || 0;
+      try {
+        const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/price?symbol=${pos.symbol}`, {
+          signal: AbortSignal.timeout(3000)
+        });
+        const d = await r.json();
+        const fp = parseFloat(d.price || "0");
+        if (fp > 0) curP = fp;
+      } catch {}
+      if (curP <= 0) {
+        kept.push(pos);
+        continue;
+      }
+
+      const pctMove = pos.side === "LONG"
+        ? (curP - pos.entryPrice) / pos.entryPrice
+        : (pos.entryPrice - curP) / pos.entryPrice;
+      const grossPnl = pos.notionalUsdt * pctMove;
+      const openFee = pos.openFeeUsdt !== undefined ? pos.openFeeUsdt : pos.notionalUsdt * 0.0005;
+      const exitFee = pos.notionalUsdt * 0.0005;
+      const netPnl = grossPnl - openFee - exitFee;
+      const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
+
+      // 1. Verificar Stop-Loss (o Breakeven asegurado) / Liquidación
+      const hitSl = pos.stopLossPrice > 0 && (pos.side === "LONG" ? curP <= pos.stopLossPrice : curP >= pos.stopLossPrice);
+      const hitLiq = roePct <= -90;
+      if (hitSl || hitLiq) {
+        const isProfitLock = netPnl >= 0;
+        const closedTrade = {
+          id: pos.id,
+          symbol: pos.symbol,
+          side: pos.side,
+          entryPrice: pos.entryPrice,
+          exitPrice: curP,
+          marginUsdt: pos.marginUsdt,
+          leverage: pos.leverage,
+          notionalUsdt: pos.notionalUsdt,
+          openTime: pos.openTime,
+          closeTime: Date.now(),
+          durationMin: Math.max(1, Math.round((Date.now() - pos.openTime) / 60000)),
+          exitReason: isProfitLock ? "TRAILING_TP" : "STOP_LOSS",
+          grossPnlUsdt: Number(grossPnl.toFixed(4)),
+          feesUsdt: Number((openFee + exitFee).toFixed(4)),
+          netPnlUsdt: Number(netPnl.toFixed(4)),
+          roePct: Number(roePct.toFixed(2))
+        };
+        closedItems.push({
+          trade: closedTrade,
+          creditBack: pos.marginUsdt + grossPnl - exitFee,
+          reasonLabel: isProfitLock ? "🔒 BREAKEVEN ASEGURADO" : "🛑 STOP-LOSS AUTOMÁTICO"
+        });
+        dirtyPositions = true;
+        continue;
+      }
+
+      // 2. Auto-Breakeven al alcanzar +2.0% ROE neto: mueve SL a +0.20% precio (+0.50% ROE garantizado)
+      if (!pos.breakevenLocked && roePct >= 2.0) {
+        pos.breakevenLocked = true;
+        pos.stopLossPrice = pos.side === "LONG"
+          ? pos.entryPrice * 1.0020
+          : pos.entryPrice * 0.9980;
+        dirtyPositions = true;
+        this.notifier.send(
+          `🔒 <b>BREAKEVEN ACTIVADO (SCALPING SIM)</b>\n\n` +
+          `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
+          `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
+          `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida).`
+        ).catch(() => {});
+      }
+
+      // 3. Trailing Take Profit automático desde +2.5% ROE neto (callback 0.22% precio ≈ 1.1% ROE a 5x)
+      const cb = 0.0022;
+      if (!pos.trailingActive && roePct >= 2.5) {
+        pos.trailingActive = true;
+        pos.peakPrice = curP;
+        pos.trailingStopPrice = pos.side === "LONG" ? curP * (1 - cb) : curP * (1 + cb);
+        dirtyPositions = true;
+      } else if (pos.trailingActive) {
+        const isNewPeak = pos.side === "LONG" ? curP > (pos.peakPrice || curP) : curP < (pos.peakPrice || curP);
+        if (isNewPeak) {
+          pos.peakPrice = curP;
+          pos.trailingStopPrice = pos.side === "LONG" ? curP * (1 - cb) : curP * (1 + cb);
+          dirtyPositions = true;
+        } else if (
+          pos.trailingStopPrice &&
+          (pos.side === "LONG" ? curP <= pos.trailingStopPrice : curP >= pos.trailingStopPrice)
+        ) {
+          const closedTrade = {
+            id: pos.id,
+            symbol: pos.symbol,
+            side: pos.side,
+            entryPrice: pos.entryPrice,
+            exitPrice: curP,
+            marginUsdt: pos.marginUsdt,
+            leverage: pos.leverage,
+            notionalUsdt: pos.notionalUsdt,
+            openTime: pos.openTime,
+            closeTime: Date.now(),
+            durationMin: Math.max(1, Math.round((Date.now() - pos.openTime) / 60000)),
+            exitReason: "TRAILING_TP",
+            grossPnlUsdt: Number(grossPnl.toFixed(4)),
+            feesUsdt: Number((openFee + exitFee).toFixed(4)),
+            netPnlUsdt: Number(netPnl.toFixed(4)),
+            roePct: Number(roePct.toFixed(2))
+          };
+          closedItems.push({
+            trade: closedTrade,
+            creditBack: pos.marginUsdt + grossPnl - exitFee,
+            reasonLabel: "🏆 GANANCIA COBRADA (TRAILING TP AUTO)"
+          });
+          dirtyPositions = true;
+          continue;
+        }
+      }
+
+      kept.push(pos);
+    }
+
+    if (dirtyPositions) {
+      fs.writeFileSync(futPosF, JSON.stringify(kept, null, 2), "utf-8");
+    }
+    if (closedItems.length > 0) {
+      for (const item of closedItems) {
+        st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 10) + item.creditBack).toFixed(4));
+      }
+      fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
+
+      let trArr: any[] = [];
+      if (fs.existsSync(futTradesF)) {
+        try { trArr = JSON.parse(fs.readFileSync(futTradesF, "utf-8")); } catch {}
+      }
+      trArr.push(...closedItems.map((x) => x.trade));
+      fs.writeFileSync(futTradesF, JSON.stringify(trArr, null, 2), "utf-8");
+
+      for (const item of closedItems) {
+        const tr = item.trade;
+        const sign = tr.netPnlUsdt >= 0 ? "+" : "";
+        this.notifier.send(
+          `${item.reasonLabel}\n\n` +
+          `• Moneda: <b>${tr.symbol}</b> (${tr.side} ${tr.leverage}x)\n` +
+          `• Entrada: <code>$${Number(tr.entryPrice).toFixed(4)}</code> → Salida: <code>$${Number(tr.exitPrice).toFixed(4)}</code>\n` +
+          `• 💵 Resultado neto: <b>${sign}${Number(tr.netPnlUsdt).toFixed(3)} USDT (${sign}${Number(tr.roePct).toFixed(1)}% ROE)</b>\n` +
+          `• 💼 Saldo libre simulado: <b>$${Number(st.virtualBalanceUsdt).toFixed(3)} USDT</b>`
+        ).catch(() => {});
+      }
+    }
   }
 
   // ---------- MÓDULO ACADEMIA & SIMULADOR DE VELAS EN TIEMPO REAL ----------
