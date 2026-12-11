@@ -2681,11 +2681,16 @@ export class DashboardServer {
                                 const newlyClosed = [];
                                 for (const pos of posArr) {
                                     if (pos.symbol === sym && pos.status === "OPEN") {
-                                        const hitSl = pos.side === "LONG" ? curPrice <= pos.stopLossPrice : curPrice >= pos.stopLossPrice;
+                                        const pctMoveNow = pos.side === "LONG"
+                                            ? (curPrice - pos.entryPrice) / pos.entryPrice
+                                            : (pos.entryPrice - curPrice) / pos.entryPrice;
+                                        const roeNow = pos.marginUsdt > 0 ? ((pos.notionalUsdt * pctMoveNow) / pos.marginUsdt) * 100 : 0;
+                                        // En Auto-Entradas (Salida Manual), NUNCA cerrar solo por SL/TP: solo liquidación real (-90% ROE)
+                                        const hitLiq = roeNow <= -90;
+                                        const hitSl = !pos.manualExitOnly && (pos.side === "LONG" ? curPrice <= pos.stopLossPrice : curPrice >= pos.stopLossPrice);
                                         const tpPrice = pos.trailingTriggerPrice || 0;
-                                        // Si es Auto-Entrada con Salida Manual, NO cerrar automáticamente en TP (el usuario decide cuándo cobrar)
                                         const hitTp = !pos.manualExitOnly && tpPrice > 0 && (pos.side === "LONG" ? curPrice >= tpPrice : curPrice <= tpPrice);
-                                        if (hitSl || hitTp) {
+                                        if (hitLiq || hitSl || hitTp) {
                                             const pctMove = pos.side === "LONG"
                                                 ? (curPrice - pos.entryPrice) / pos.entryPrice
                                                 : (pos.entryPrice - curPrice) / pos.entryPrice;

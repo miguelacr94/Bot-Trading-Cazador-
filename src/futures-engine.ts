@@ -504,6 +504,13 @@ export class FuturesEngine {
 
     for (let i = this.positions.length - 1; i >= 0; i--) {
       const pos = this.positions[i];
+      // Nunca tocar posiciones del Simulador de Scalping Manual / Semi-Automático (salida controlada por el usuario)
+      if (
+        (pos as any).manualExitOnly ||
+        (typeof pos.id === "string" && (pos.id.startsWith("sim_manual_") || pos.id.startsWith("sim_auto_")))
+      ) {
+        continue;
+      }
       const curPrice = await this.fetchFuturesTicker(pos.symbol);
       if (!curPrice) continue;
 
