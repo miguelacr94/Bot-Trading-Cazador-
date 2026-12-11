@@ -3082,9 +3082,10 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
               } catch {}
             }
 
-            // 2. Escanear pares base + Top 3 calientes del día buscando la mejor oportunidad alineada (15m + 5m)
-            const scanSet = Array.from(new Set([...watchSyms, ...hotCoins.slice(0, 3).map((c: any) => c.symbol)]));
+            // 2. Escanear pares base + Top 6 calientes del día (12 mercados) buscando la mejor oportunidad alineada (15m + 5m)
+            const scanSet = Array.from(new Set([...watchSyms, ...hotCoins.slice(0, 6).map((c: any) => c.symbol)]));
             const openSet = new Set(openPositions.map((p: any) => p.symbol));
+            const inverseMode = !!st.autoEntryInverse;
             const signals: any[] = [];
             for (const sym of scanSet) {
               if (openSet.has(sym)) continue;
@@ -3097,31 +3098,41 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
                 // LONG alineado: 15m alcista (> EMA20) + 5m en zona sana/pullback (RSI 34-58) + vela 5m verde + CVD >= 53%
                 if (m15.emaDiffPct > 0.04 && m5.rsi >= 34 && m5.rsi <= 58 && m5.isGreen && m5.cvd >= 53) {
                   const score = m15.emaDiffPct * 20 + (m5.cvd - 50) * 1.5 + (60 - m5.rsi);
+                  const execSide: "LONG" | "SHORT" = inverseMode ? "SHORT" : "LONG";
                   signals.push({
                     symbol: sym,
-                    side: "LONG",
+                    side: execSide,
+                    originalSide: "LONG",
+                    isInverse: inverseMode,
                     curPrice: m5.cur,
                     score,
-                    reason: `Tendencia 15m alcista (+${m15.emaDiffPct.toFixed(2)}% > EMA20) + 5m girando verde (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}% compras).`,
+                    reason: inverseMode
+                      ? `🔄 MODO INVERSO (Señal original LONG → ejecutando SHORT): 15m +${m15.emaDiffPct.toFixed(2)}% > EMA20, 5m verde (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}%).`
+                      : `Tendencia 15m alcista (+${m15.emaDiffPct.toFixed(2)}% > EMA20) + 5m girando verde (RSI ${m5.rsi.toFixed(1)} | CVD ${m5.cvd.toFixed(0)}% compras).`,
                     suggestedMargin: Math.min(st.virtualBalanceUsdt || 2.5, st.defaultMarginPerTrade || 2.5),
                     suggestedLeverage: st.defaultLeverage || 5,
-                    suggestedSlPct: 0.5,
-                    suggestedTpPct: 1.0
+                    suggestedSlPct: 1.5,
+                    suggestedTpPct: 2.0
                   });
                 }
                 // SHORT alineado: 15m bajista (< EMA20) + 5m en zona sana/rebote (RSI 42-66) + vela 5m roja + CVD <= 47%
                 else if (m15.emaDiffPct < -0.04 && m5.rsi >= 42 && m5.rsi <= 66 && !m5.isGreen && m5.cvd <= 47) {
                   const score = Math.abs(m15.emaDiffPct) * 20 + (50 - m5.cvd) * 1.5 + (m5.rsi - 40);
+                  const execSide: "LONG" | "SHORT" = inverseMode ? "LONG" : "SHORT";
                   signals.push({
                     symbol: sym,
-                    side: "SHORT",
+                    side: execSide,
+                    originalSide: "SHORT",
+                    isInverse: inverseMode,
                     curPrice: m5.cur,
                     score,
-                    reason: `Tendencia 15m bajista (${m15.emaDiffPct.toFixed(2)}% < EMA20) + 5m rechazando en rojo (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`,
+                    reason: inverseMode
+                      ? `🔄 MODO INVERSO (Señal original SHORT → ejecutando LONG): 15m ${m15.emaDiffPct.toFixed(2)}% < EMA20, 5m roja (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`
+                      : `Tendencia 15m bajista (${m15.emaDiffPct.toFixed(2)}% < EMA20) + 5m rechazando en rojo (RSI ${m5.rsi.toFixed(1)} | ${(100 - m5.cvd).toFixed(0)}% ventas).`,
                     suggestedMargin: Math.min(st.virtualBalanceUsdt || 2.5, st.defaultMarginPerTrade || 2.5),
                     suggestedLeverage: st.defaultLeverage || 5,
-                    suggestedSlPct: 0.5,
-                    suggestedTpPct: 1.0
+                    suggestedSlPct: 1.5,
+                    suggestedTpPct: 2.0
                   });
                 }
               } catch {}
@@ -3170,7 +3181,9 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
                   openTime: nowMs,
                   status: "OPEN",
                   manualExitOnly: true,
-                  rationale: `🤖 Auto-Entrada (${leverage}x | Salida Manual | SL -${slPct}%)`
+                  rationale: inverseMode
+                    ? `🔄 Auto-Inverso (${leverage}x | Fade ${bestSignal.originalSide}→${bestSignal.side} | Salida Manual)`
+                    : `🤖 Auto-Entrada (${leverage}x | Salida Manual | SL -${slPct}%)`
                 };
                 openPositions.push(newPos);
                 st.isSimulated = true;
@@ -3203,6 +3216,7 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
               scannedCount: scanSet.length,
               virtualBalanceUsdt: st.virtualBalanceUsdt ?? 10,
               autoEntryManualExit: autoEntryEnabled,
+              autoEntryInverse: inverseMode,
               autoEntered,
               openPositions: liveOpenPositions,
               hotCoins,
@@ -3428,14 +3442,21 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
               try { st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) }; } catch {}
             }
             st.isSimulated = true;
-            st.autoEntryManualExit = data.enabled !== undefined ? !!data.enabled : !st.autoEntryManualExit;
+            if (data.enabled !== undefined) {
+              st.autoEntryManualExit = !!data.enabled;
+            } else if (data.inverse === undefined) {
+              st.autoEntryManualExit = !st.autoEntryManualExit;
+            }
+            if (data.inverse !== undefined) {
+              st.autoEntryInverse = !!data.inverse;
+            }
             if (data.marginUsdt) st.autoEntryMarginUsdt = Math.max(1, Math.min(500, parseFloat(data.marginUsdt) || 2.5));
             if (data.leverage) st.autoEntryLeverage = Math.max(1, Math.min(20, parseInt(data.leverage, 10) || 5));
-            if (data.slPct) st.autoEntrySlPct = Math.max(0.3, Math.min(5, parseFloat(data.slPct) || 0.6));
-            if (data.tpPct) st.autoEntryTpPct = Math.max(0.5, Math.min(15, parseFloat(data.tpPct) || 1.2));
+            if (data.slPct) st.autoEntrySlPct = Math.max(0.3, Math.min(5, parseFloat(data.slPct) || 1.5));
+            if (data.tpPct) st.autoEntryTpPct = Math.max(0.5, Math.min(15, parseFloat(data.tpPct) || 2.0));
             fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
             res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-            res.end(JSON.stringify({ success: true, autoEntryManualExit: st.autoEntryManualExit, state: st }));
+            res.end(JSON.stringify({ success: true, autoEntryManualExit: !!st.autoEntryManualExit, autoEntryInverse: !!st.autoEntryInverse, state: st }));
           } catch (e: any) {
             res.writeHead(400, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ success: false, error: e.message }));
@@ -3453,13 +3474,19 @@ fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
           const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
           const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
           let prevAutoEntry = false;
+          let prevInverse = false;
           if (fs.existsSync(futStateF)) {
-            try { prevAutoEntry = !!JSON.parse(fs.readFileSync(futStateF, "utf-8")).autoEntryManualExit; } catch {}
+            try {
+              const prev = JSON.parse(fs.readFileSync(futStateF, "utf-8"));
+              prevAutoEntry = !!prev.autoEntryManualExit;
+              prevInverse = !!prev.autoEntryInverse;
+            } catch {}
           }
           const cleanState = {
             isSimulated: true,
             enabled: false,
             autoEntryManualExit: prevAutoEntry,
+            autoEntryInverse: prevInverse,
             virtualBalanceUsdt: 10,
             startingBalanceUsdt: 10,
             maxActivePositions: 3,

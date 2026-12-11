@@ -4428,6 +4428,15 @@
         autoBtn.style.borderColor = on ? "#34d399" : "rgba(148,163,184,0.4)";
         autoBtn.style.color = on ? "#fff" : "#cbd5e1";
       }
+      const invBtn = document.getElementById("scalp-btn-inverse");
+      if (invBtn && typeof d.autoEntryInverse === "boolean") {
+        const inv = d.autoEntryInverse;
+        invBtn.dataset.enabled = inv ? "1" : "0";
+        invBtn.textContent = inv ? "🔄 Inverso: ON (Fade)" : "🔄 Inverso: OFF";
+        invBtn.style.background = inv ? "linear-gradient(135deg,#a855f7,#7c3aed)" : "rgba(148,163,184,0.15)";
+        invBtn.style.borderColor = inv ? "#c084fc" : "rgba(148,163,184,0.4)";
+        invBtn.style.color = inv ? "#fff" : "#cbd5e1";
+      }
       if (d.autoEntered) {
         const ae = d.autoEntered;
         playTutorBeep(false);
@@ -4957,6 +4966,38 @@
           }
         } catch {} finally {
           btnAutoEntry.disabled = false;
+        }
+      });
+    }
+
+    const btnInverse = document.getElementById("scalp-btn-inverse");
+    if (btnInverse) {
+      btnInverse.addEventListener("click", async () => {
+        const nextInv = btnInverse.dataset.enabled !== "1";
+        btnInverse.disabled = true;
+        try {
+          const res = await fetch("/api/futures/sim-auto-entry", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ inverse: nextInv })
+          });
+          const d = await res.json();
+          if (res.ok && d.success) {
+            const inv = !!d.autoEntryInverse;
+            btnInverse.dataset.enabled = inv ? "1" : "0";
+            btnInverse.textContent = inv ? "🔄 Inverso: ON (Fade)" : "🔄 Inverso: OFF";
+            btnInverse.style.background = inv ? "linear-gradient(135deg,#a855f7,#7c3aed)" : "rgba(148,163,184,0.15)";
+            btnInverse.style.borderColor = inv ? "#c084fc" : "rgba(148,163,184,0.4)";
+            btnInverse.style.color = inv ? "#fff" : "#cbd5e1";
+            if (typeof showToast === "function") {
+              showToast(inv
+                ? "🔄 MODO INVERSO ACTIVO: señal LONG entra en SHORT y señal SHORT entra en LONG (prueba A/B)."
+                : "➡️ Modo Normal restaurado (LONG→LONG, SHORT→SHORT).");
+            }
+            refreshScalpRadar();
+          }
+        } catch {} finally {
+          btnInverse.disabled = false;
         }
       });
     }
