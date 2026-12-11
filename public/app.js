@@ -2399,6 +2399,7 @@
 
   btnResetFutCustom?.addEventListener("click", () => handleResetAction("card"));
   labResetBtn?.addEventListener("click", () => handleResetAction("lab"));
+  window._setFuturesModeUI = setFuturesModeUI;
 
   }, 1000);
 
@@ -2411,7 +2412,9 @@
     const st = fut.state || {};
 
     // Sincronizar botones de modo (Simulado vs Real)
-    setFuturesModeUI(st.isSimulated !== false);
+    if (typeof window._setFuturesModeUI === "function") {
+      window._setFuturesModeUI(st.isSimulated !== false);
+    }
 
     const isRealMode = st.isSimulated === false;
     const modeBadge = document.getElementById("fut-dev-mode-badge");
@@ -2435,6 +2438,11 @@
     }
 
     // Inputs en Laboratorio (Pestaña 3)
+    const labCapital = document.getElementById("lab-fut-capital");
+    const labMargin = document.getElementById("lab-fut-margin");
+    const labSl = document.getElementById("lab-fut-sl");
+    const labTp = document.getElementById("lab-fut-tp");
+    const labLev = document.getElementById("lab-fut-lev");
     if (labCapital && !labCapital.matches(":focus") && !labCapital.dataset.userEdited && st.startingBalanceUsdt) {
       labCapital.value = st.startingBalanceUsdt;
     }
@@ -2452,6 +2460,11 @@
     }
 
     // Inputs en Card (Pestaña 1)
+    const inputFutCapital = document.getElementById("input-fut-capital");
+    const inputFutMargin = document.getElementById("input-fut-margin");
+    const inputFutSl = document.getElementById("input-fut-sl");
+    const inputFutTp = document.getElementById("input-fut-tp");
+    const selectFutLev = document.getElementById("select-fut-lev");
     if (inputFutCapital && !inputFutCapital.matches(":focus") && st.startingBalanceUsdt) {
       inputFutCapital.value = st.startingBalanceUsdt;
     }
@@ -3227,7 +3240,18 @@
     }
   };
 
+  let tickTimer = null;
+  let tickInFlight = false;
   async function tick() {
+    if (tickInFlight) return;
+    tickInFlight = true;
+    if (tickTimer) {
+      clearTimeout(tickTimer);
+      tickTimer = null;
+    }
+    const safeRender = (name, fn) => {
+      try { fn(); } catch (err) { console.warn("[UI render]", name, err); }
+    };
     fetchStrategies();
     try {
       const ctrl = new AbortController();
@@ -3237,9 +3261,9 @@
       if (!res.ok) throw new Error(res.status);
       const d = await res.json();
       latestFreeUsdt = (d.portfolio?.usdtFree ?? 0) + (d.portfolio?.usdtEarn ?? 0);
-      renderAuthBanner(d.authError);
-      renderKpis(d);
-    renderSessionOrchestrator(d);
+      safeRender("authBanner", () => renderAuthBanner(d.authError));
+      safeRender("kpis", () => renderKpis(d));
+      safeRender("sessionOrchestrator", () => renderSessionOrchestrator(d));
 
     // Actualizar barra de recuperación Centinela Alpha (Amortización Real)
     const tracker = d.recoveryTracker || {};
@@ -3287,8 +3311,8 @@
 
     // Actualizar Misión de Superación: Ganancias del Bot vs Depósitos
     latestStatusData = d;
-    if (d.walletSplit) updateWalletSplitUi(d.walletSplit);
-    updateCrossoverSection(d);
+    if (d.walletSplit) safeRender("walletSplit", () => updateWalletSplitUi(d.walletSplit));
+    safeRender("crossover", () => updateCrossoverSection(d));
 
       
       // Actualizar badges de pestañas
@@ -3309,21 +3333,24 @@
         futBadge.style.fontWeight = "700";
       }
 
-      renderPositions(d.positions);
-      renderCoinBuyToggles(d);
-      renderShadowCaptures(d);
-      renderFridayBenchmark(d.fridayBenchmark);
-      renderRadar(d.radar);
-      renderHistory(d.recentCycles);
+      safeRender("positions", () => renderPositions(d.positions));
+      safeRender("coinBuyToggles", () => renderCoinBuyToggles(d));
+      safeRender("shadowCaptures", () => renderShadowCaptures(d));
+      safeRender("fridayBenchmark", () => renderFridayBenchmark(d.fridayBenchmark));
+      safeRender("radar", () => renderRadar(d.radar));
+      safeRender("history", () => renderHistory(d.recentCycles));
       if (d.futuresTelemetry) {
-        renderFuturesTelemetry(d.futuresTelemetry);
+        safeRender("futuresTelemetry", () => renderFuturesTelemetry(d.futuresTelemetry));
       }
       setConnection(true, d.pricesFresh);
-    } catch {
+    } catch (err) {
+      console.warn("[tick error]", err);
       // Si falla, se conserva lo que hay en pantalla: no se borra nada
       setConnection(false, false);
     } finally {
-      setTimeout(tick, 2000);
+      tickInFlight = false;
+      if (tickTimer) clearTimeout(tickTimer);
+      tickTimer = setTimeout(tick, 2000);
     }
   }
   // ---------- SISTEMA DE OJOS (VER / COMPRIMIR CADA SECCIÓN SIN RUIDO VISUAL) ----------
@@ -4519,19 +4546,8 @@
           `;
         }
 
-        const symSel = document.getElementById("scalp-symbol");
-        if (symSel && symSel.value !== sig.symbol) {
-          symSel.value = sig.symbol;
-          refreshScalpChart();
-        }
-        const mEl = document.getElementById("scalp-margin");
-        const lEl = document.getElementById("scalp-lev");
-        const slEl = document.getElementById("scalp-sl");
-        const tpEl = document.getElementById("scalp-tp");
-        if (mEl) mEl.value = Number(sig.suggestedMargin).toFixed(1);
-        if (lEl) lEl.value = String(sig.suggestedLeverage);
-        if (slEl) slEl.value = String(sig.suggestedSlPct);
-        if (tpEl) tpEl.value = String(sig.suggestedTpPct);
+        // No sobreescribir los inputs del usuario (par, margen, apalancamiento, SL, TP) durante el refresco automático cada 3s.
+        // El botón ENTRAR YA usa directamente la señal sugerida.
 
         const enterBtn = document.getElementById("btn-tutor-enter-now");
         if (enterBtn) {
