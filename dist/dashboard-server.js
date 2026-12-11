@@ -25,7 +25,9 @@ export class DashboardServer {
     port;
     timers = [];
     getCopRate() {
-        return this.prices["USDTCOP"] && this.prices["USDTCOP"] > 1000 ? this.prices["USDTCOP"] : 3103;
+        return this.prices["USDTCOP"] && this.prices["USDTCOP"] > 1000
+            ? this.prices["USDTCOP"]
+            : 3103;
     }
     getWalletSplit(totalFreeUsdt = 0) {
         let manualUsdt = 0.0;
@@ -52,7 +54,7 @@ export class DashboardServer {
             totalFreeUsdt,
             copRate,
             manualCop: Math.round(manualUsdt * copRate),
-            botCop: Math.round(botUsdt * copRate)
+            botCop: Math.round(botUsdt * copRate),
         };
     }
     saveWalletSplit(manualUsdt, lastKnownTotalFreeUsdt) {
@@ -68,9 +70,11 @@ export class DashboardServer {
             const data = {
                 ...prev,
                 manualUsdt,
-                lastKnownTotalFreeUsdt: lastKnownTotalFreeUsdt !== undefined ? lastKnownTotalFreeUsdt : (prev.lastKnownTotalFreeUsdt || 0),
+                lastKnownTotalFreeUsdt: lastKnownTotalFreeUsdt !== undefined
+                    ? lastKnownTotalFreeUsdt
+                    : prev.lastKnownTotalFreeUsdt || 0,
                 autoQuarantineDeposits: false,
-                lastUpdated: Date.now()
+                lastUpdated: Date.now(),
             };
             fs.writeFileSync(f, JSON.stringify(data, null, 2), "utf-8");
             const ctrl = this.readControlsJson();
@@ -105,9 +109,23 @@ export class DashboardServer {
     cachedMacroNewsState = null;
     cachedDisabledBuySymbols = [];
     cachedShadowCaptures = {};
-    cachedHotFuturesCoins = { ts: 0, list: [] };
+    cachedHotFuturesCoins = {
+        ts: 0,
+        list: [],
+    };
     lastAutoEntryBySymbol = {};
-    cachedWatchlistSymbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "PEPEUSDT", "DOGEUSDT"];
+    cachedWatchlistSymbols = [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT",
+        "BNBUSDT",
+        "XRPUSDT",
+        "AVAXUSDT",
+        "NEARUSDT",
+        "SUIUSDT",
+        "PEPEUSDT",
+        "DOGEUSDT",
+    ];
     cachedPositions = [];
     constructor(port = PORT) {
         this.port = port;
@@ -191,7 +209,9 @@ export class DashboardServer {
         }
     }
     trackedSymbols() {
-        const pos = (this.cachedPositions.length > 0 ? this.cachedPositions : this.readJson(".trailing-positions.json")).map(([s]) => (s || "").split("_")[0]);
+        const pos = (this.cachedPositions.length > 0
+            ? this.cachedPositions
+            : this.readJson(".trailing-positions.json")).map(([s]) => (s || "").split("_")[0]);
         const buys = this.readJson(".trailing-buys.json").map(([s]) => (s || "").split("_")[0]);
         let dbCoins = [];
         try {
@@ -203,8 +223,28 @@ export class DashboardServer {
             }
         }
         catch { }
-        const allKnown = ["ETHUSDT", "SOLUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "BTCUSDT", "BNBUSDT", "XRPUSDT", "PEPEUSDT", "DOGEUSDT", "BONKUSDT", "SHIBUSDT", "USDTCOP"];
-        const set = new Set([...PNL_SYMBOLS, ...allKnown, ...dbCoins, ...pos, ...buys]);
+        const allKnown = [
+            "ETHUSDT",
+            "SOLUSDT",
+            "AVAXUSDT",
+            "NEARUSDT",
+            "SUIUSDT",
+            "BTCUSDT",
+            "BNBUSDT",
+            "XRPUSDT",
+            "PEPEUSDT",
+            "DOGEUSDT",
+            "BONKUSDT",
+            "SHIBUSDT",
+            "USDTCOP",
+        ];
+        const set = new Set([
+            ...PNL_SYMBOLS,
+            ...allKnown,
+            ...dbCoins,
+            ...pos,
+            ...buys,
+        ]);
         return Array.from(set)
             .map((s) => (s || "").trim().toUpperCase())
             .filter((s) => /^[A-Z0-9]+$/.test(s) && (s.endsWith("USDT") || s === "USDTCOP"));
@@ -258,7 +298,7 @@ export class DashboardServer {
         }
     }
     async refreshRadar() {
-        const symbolsToScan = this.trackedSymbols().filter(s => s !== "USDTCOP");
+        const symbolsToScan = this.trackedSymbols().filter((s) => s !== "USDTCOP");
         for (const sym of symbolsToScan) {
             try {
                 const res = await fetch(`${BINANCE_PUBLIC}/api/v3/klines?symbol=${sym}&interval=15m&limit=35`);
@@ -290,7 +330,8 @@ export class DashboardServer {
                 const btcK = await bRes.json();
                 if (btcK.length > 0) {
                     const lB = btcK[btcK.length - 1];
-                    btcDrop5 = ((parseFloat(lB[4]) - parseFloat(lB[1])) / parseFloat(lB[1])) * 100;
+                    btcDrop5 =
+                        ((parseFloat(lB[4]) - parseFloat(lB[1])) / parseFloat(lB[1])) * 100;
                 }
             }
         }
@@ -300,7 +341,7 @@ export class DashboardServer {
             try {
                 const [kRes, dRes] = await Promise.all([
                     fetch(`${BINANCE_PUBLIC}/api/v3/klines?symbol=${sym}&interval=5m&limit=4`),
-                    fetch(`${BINANCE_PUBLIC}/api/v3/depth?symbol=${sym}&limit=50`)
+                    fetch(`${BINANCE_PUBLIC}/api/v3/depth?symbol=${sym}&limit=50`),
                 ]);
                 const k5 = kRes.ok ? await kRes.json() : [];
                 const depth = dRes.ok ? await dRes.json() : { bids: [], asks: [] };
@@ -328,8 +369,8 @@ export class DashboardServer {
                     const p5 = k5.length >= 2 ? k5[k5.length - 2] : l5;
                     const o5 = parseFloat(l5[1]), h5 = parseFloat(l5[2]), low5 = parseFloat(l5[3]), c5 = parseFloat(l5[4]);
                     const pc5 = parseFloat(p5[4]);
-                    const wick5 = (h5 - low5) > 0 ? (Math.min(o5, c5) - low5) / (h5 - low5) : 0;
-                    isGreen = c5 >= o5 || (c5 > pc5 && wick5 >= 0.20) || wick5 >= 0.30;
+                    const wick5 = h5 - low5 > 0 ? (Math.min(o5, c5) - low5) / (h5 - low5) : 0;
+                    isGreen = c5 >= o5 || (c5 > pc5 && wick5 >= 0.2) || wick5 >= 0.3;
                     if (isGreen) {
                         candleStatus = "green";
                         candleDesc = "Verde";
@@ -360,7 +401,7 @@ export class DashboardServer {
                 const asks = depth.asks || [];
                 const bVal = bids.reduce((acc, [p, q]) => acc + parseFloat(p) * parseFloat(q), 0);
                 const aVal = asks.reduce((acc, [p, q]) => acc + parseFloat(p) * parseFloat(q), 0);
-                const obi = (bVal + aVal) > 0 ? (bVal / (bVal + aVal)) * 100 : 50;
+                const obi = bVal + aVal > 0 ? (bVal / (bVal + aVal)) * 100 : 50;
                 let obiStatus = "red";
                 if (obi >= 42) {
                     obiStatus = "green";
@@ -403,7 +444,7 @@ export class DashboardServer {
                     btcStatus,
                     btcDesc,
                     score,
-                    totalScore: 5
+                    totalScore: 5,
                 };
             }
             catch { }
@@ -442,7 +483,10 @@ export class DashboardServer {
             if (apiKey && secret) {
                 const timestamp = Date.now();
                 const query = `timestamp=${timestamp}&recvWindow=60000`;
-                const signature = crypto.createHmac("sha256", secret).update(query).digest("hex");
+                const signature = crypto
+                    .createHmac("sha256", secret)
+                    .update(query)
+                    .digest("hex");
                 const url = `https://fapi.binance.com/fapi/v2/account?${query}&signature=${signature}`;
                 const res = await fetch(url, { headers: { "X-MBX-APIKEY": apiKey } });
                 if (res.ok) {
@@ -452,11 +496,13 @@ export class DashboardServer {
                 }
                 // Sincronizar posiciones de futuros reales para el dashboard
                 const fPosUrl = `https://fapi.binance.com/fapi/v2/positionRisk?${query}&signature=${signature}`;
-                const fPosRes = await fetch(fPosUrl, { headers: { "X-MBX-APIKEY": apiKey } });
+                const fPosRes = await fetch(fPosUrl, {
+                    headers: { "X-MBX-APIKEY": apiKey },
+                });
                 if (fPosRes.ok) {
                     const livePos = await fPosRes.json();
                     if (Array.isArray(livePos)) {
-                        const activePos = livePos.filter(p => Math.abs(parseFloat(p.positionAmt || "0")) > 0);
+                        const activePos = livePos.filter((p) => Math.abs(parseFloat(p.positionAmt || "0")) > 0);
                         const pFile = path.resolve(process.cwd(), ".futures-sim-positions.json");
                         let existing = [];
                         try {
@@ -464,8 +510,8 @@ export class DashboardServer {
                                 existing = JSON.parse(fs.readFileSync(pFile, "utf-8"));
                         }
                         catch { }
-                        const activeSyms = new Set(activePos.map(p => p.symbol));
-                        existing = existing.filter(p => activeSyms.has(p.symbol));
+                        const activeSyms = new Set(activePos.map((p) => p.symbol));
+                        existing = existing.filter((p) => activeSyms.has(p.symbol));
                         for (const p of activePos) {
                             const sym = p.symbol;
                             const amt = parseFloat(p.positionAmt);
@@ -473,8 +519,10 @@ export class DashboardServer {
                             const contracts = Math.abs(amt);
                             const entry = parseFloat(p.entryPrice);
                             const lev = parseInt(p.leverage, 10) || 3;
-                            const margin = parseFloat(p.isolatedMargin || "0") || parseFloat(p.isolatedWallet || "0") || ((contracts * entry) / lev);
-                            let found = existing.find(e => e.symbol === sym);
+                            const margin = parseFloat(p.isolatedMargin || "0") ||
+                                parseFloat(p.isolatedWallet || "0") ||
+                                (contracts * entry) / lev;
+                            let found = existing.find((e) => e.symbol === sym);
                             if (found) {
                                 found.contracts = contracts;
                                 found.entryPrice = entry;
@@ -503,7 +551,7 @@ export class DashboardServer {
                                     trailingStopPrice: null,
                                     openTime: parseInt(p.updateTime, 10) || Date.now(),
                                     status: "OPEN",
-                                    rationale: `⚡ Posición real ejecutada en Binance (${side} ${lev}x Isolated)`
+                                    rationale: `⚡ Posición real ejecutada en Binance (${side} ${lev}x Isolated)`,
                                 });
                             }
                         }
@@ -525,12 +573,26 @@ export class DashboardServer {
                 ? JSON.parse(fs.readFileSync(pFile, "utf-8"))
                 : [];
             let updated = false;
-            let candidates = ["ETH", "SOL", "AVAX", "BTC", "BNB", "XRP", "PEPE", "DOGE", "BONK"];
+            let candidates = [
+                "ETH",
+                "SOL",
+                "AVAX",
+                "BTC",
+                "BNB",
+                "XRP",
+                "PEPE",
+                "DOGE",
+                "BONK",
+            ];
             try {
                 const ctrl = this.readControlsJson();
                 if (ctrl) {
-                    const c1 = (ctrl.coreWatchlist || ctrl.strategySettings?.coreWatchlist || []).map((s) => s.replace("USDT", ""));
-                    const c2 = (ctrl.memeWatchlist || ctrl.strategySettings?.memeWatchlist || []).map((s) => s.replace("USDT", ""));
+                    const c1 = (ctrl.coreWatchlist ||
+                        ctrl.strategySettings?.coreWatchlist ||
+                        []).map((s) => s.replace("USDT", ""));
+                    const c2 = (ctrl.memeWatchlist ||
+                        ctrl.strategySettings?.memeWatchlist ||
+                        []).map((s) => s.replace("USDT", ""));
                     if (c1.length || c2.length) {
                         candidates = Array.from(new Set([...candidates, ...c1, ...c2]));
                     }
@@ -540,7 +602,9 @@ export class DashboardServer {
             for (const base of candidates) {
                 const sym = base + "USDT";
                 // 🛡️ Si ya existe CUALQUIER lote o posición de esta moneda en el disco, NO TOCAR
-                if (diskPositions.some(([s, p]) => s === sym || s.startsWith(base + "_") || (p && p.symbol && p.symbol.startsWith(base))))
+                if (diskPositions.some(([s, p]) => s === sym ||
+                    s.startsWith(base + "_") ||
+                    (p && p.symbol && p.symbol.startsWith(base))))
                     continue;
                 const spotBal = parseFloat(b.find((x) => x.asset === base)?.free || "0");
                 const earnBal = parseFloat(b.find((x) => x.asset === "LD" + base)?.free || "0");
@@ -777,11 +841,15 @@ export class DashboardServer {
         if (fs.existsSync(ctrlFile)) {
             try {
                 const controls = JSON.parse(fs.readFileSync(ctrlFile, "utf-8"));
-                return controls.recoveryTracker || { targetUsdt: 100.00, recoveredUsdt: 0, tradesCount: 0 };
+                return (controls.recoveryTracker || {
+                    targetUsdt: 100.0,
+                    recoveredUsdt: 0,
+                    tradesCount: 0,
+                });
             }
             catch (e) { }
         }
-        return { targetUsdt: 100.00, recoveredUsdt: 0, tradesCount: 0 };
+        return { targetUsdt: 100.0, recoveredUsdt: 0, tradesCount: 0 };
     }
     getCallbackPct(symbol, pos) {
         if (pos &&
@@ -818,8 +886,15 @@ export class DashboardServer {
      */
     computeSessionPlan(freeUsdt = 0) {
         const now = new Date();
-        const cotHour = parseInt(now.toLocaleTimeString("en-US", { timeZone: "America/Bogota", hour12: false, hour: "numeric" }), 10);
-        const cotMin = parseInt(now.toLocaleTimeString("en-US", { timeZone: "America/Bogota", minute: "numeric" }), 10);
+        const cotHour = parseInt(now.toLocaleTimeString("en-US", {
+            timeZone: "America/Bogota",
+            hour12: false,
+            hour: "numeric",
+        }), 10);
+        const cotMin = parseInt(now.toLocaleTimeString("en-US", {
+            timeZone: "America/Bogota",
+            minute: "numeric",
+        }), 10);
         const isLondon = cotHour >= 3 && cotHour < 7; // 03:00 - 07:00 COT (Apertura Europea)
         const isNY = (cotHour === 8 && cotMin >= 30) || (cotHour > 8 && cotHour < 14); // 08:30 - 14:00 COT (Wall Street)
         const isAfternoonSlide = cotHour >= 14 && cotHour < 17; // 14:00 - 17:00 COT (Cierre NY y deslizamiento)
@@ -828,7 +903,7 @@ export class DashboardServer {
         let sessionKey = "REGULAR";
         let sessionTitle = "🔄 Sesión Regular / Transición";
         let reservePct = 0.25;
-        let lotFractionPct = 0.40;
+        let lotFractionPct = 0.4;
         let trailingBounceTrigger = 0.35;
         let harvestCallbackPct = undefined;
         let reason = "Flujo estándar intradía. Manteniendo colchón de reserva protegido del 25%.";
@@ -836,48 +911,58 @@ export class DashboardServer {
         if (isNight) {
             sessionKey = "NOCTURNO_DRENAJE";
             sessionTitle = "🌙 Drenaje Nocturno (Caza de Stops / Vacío de Liquidez)";
-            reservePct = 0.50; // CONGELAR EL 50% PARA LONDRES A LAS 03:00 COT
-            lotFractionPct = 0.20;
+            reservePct = 0.5; // CONGELAR EL 50% PARA LONDRES A LAS 03:00 COT
+            lotFractionPct = 0.2;
             trailingBounceTrigger = 0.45;
-            reason = "Bajo volumen y alto riesgo de caza de stops. El 50% de la caja queda CONGELADA para aprovechar los suelos de Londres a las 03:00 COT.";
-            recommendation = "🌙 Mantener reserva congelada. Compras bloqueadas salvo pánico extremo (RSI <= 26 con vela de rechazo).";
+            reason =
+                "Bajo volumen y alto riesgo de caza de stops. El 50% de la caja queda CONGELADA para aprovechar los suelos de Londres a las 03:00 COT.";
+            recommendation =
+                "🌙 Mantener reserva congelada. Compras bloqueadas salvo pánico extremo (RSI <= 26 con vela de rechazo).";
         }
         else if (isLondon) {
             sessionKey = "LONDRES_REBOTE";
             sessionTitle = "🏰 Rebote de Londres (Apertura Europea / Absorción)";
             reservePct = 0.15;
-            lotFractionPct = 0.60;
+            lotFractionPct = 0.6;
             trailingBounceTrigger = 0.25;
-            reason = "Máxima tasa de acierto del ciclo (64%-71%). La liquidez guardada en la noche se despliega en los suelos confirmados.";
-            recommendation = "🏰 Modo Ofensivo Activo: Despliegue de lotes al 60% cazando suelos con Trailing Buy sensible (+0.25%).";
+            reason =
+                "Máxima tasa de acierto del ciclo (64%-71%). La liquidez guardada en la noche se despliega en los suelos confirmados.";
+            recommendation =
+                "🏰 Modo Ofensivo Activo: Despliegue de lotes al 60% cazando suelos con Trailing Buy sensible (+0.25%).";
         }
         else if (isNY) {
             sessionKey = "NY_IMPULSO";
             sessionTitle = "🗽 Impulso Wall Street (Máxima Liquidez y Volumen)";
             reservePct = 0.25;
-            lotFractionPct = 0.50;
+            lotFractionPct = 0.5;
             trailingBounceTrigger = 0.35;
-            reason = "Mayor volumen y liquidez institucional del día. Se acompaña la tendencia con Trailing Take Profit expansivo (+0.80% a +3.5%).";
-            recommendation = "🗽 Dejar correr posiciones vivas con Trailing Take Profit y reservar 25% para retrocesos.";
+            reason =
+                "Mayor volumen y liquidez institucional del día. Se acompaña la tendencia con Trailing Take Profit expansivo (+0.80% a +3.5%).";
+            recommendation =
+                "🗽 Dejar correr posiciones vivas con Trailing Take Profit y reservar 25% para retrocesos.";
         }
         else if (isAfternoonSlide) {
             sessionKey = "COSECHA_PRENOCTURNA";
             sessionTitle = "📉 Enfriamiento Post-Wall Street (14:00 - 17:00 COT)";
             reservePct = 0.35;
-            lotFractionPct = 0.30;
-            trailingBounceTrigger = 0.40;
-            reason = "Volumen institucional descendente. Desacelerar compras nuevas para no quedar atrapado en deslizamientos de fin de sesión.";
-            recommendation = "📉 Proteger ganancias del día y ceñir stops en posiciones que alcancen metas.";
+            lotFractionPct = 0.3;
+            trailingBounceTrigger = 0.4;
+            reason =
+                "Volumen institucional descendente. Desacelerar compras nuevas para no quedar atrapado en deslizamientos de fin de sesión.";
+            recommendation =
+                "📉 Proteger ganancias del día y ceñir stops en posiciones que alcancen metas.";
         }
         else if (isPreNight) {
             sessionKey = "COSECHA_PRENOCTURNA";
             sessionTitle = "🌆 Cosecha Pre-Nocturna (17:00 - 20:00 COT)";
             reservePct = 0.45;
             lotFractionPct = 0.25;
-            trailingBounceTrigger = 0.40;
-            harvestCallbackPct = 0.20;
-            reason = "Ventana dorada de cosecha. Ceñir el Trailing al 0.20% y tomar ganancias con +0.65% para asegurar USDT en el bolsillo antes del corte asiático.";
-            recommendation = "🌆 Vender y recoger ganancias del día. Maximizar saldo en USDT para recibir la sesión asiática en liquidez.";
+            trailingBounceTrigger = 0.4;
+            harvestCallbackPct = 0.2;
+            reason =
+                "Ventana dorada de cosecha. Ceñir el Trailing al 0.20% y tomar ganancias con +0.65% para asegurar USDT en el bolsillo antes del corte asiático.";
+            recommendation =
+                "🌆 Vender y recoger ganancias del día. Maximizar saldo en USDT para recibir la sesión asiática en liquidez.";
         }
         const reservedUsdt = Math.round(freeUsdt * reservePct * 100) / 100;
         const spendableUsdt = Math.max(0, Math.round((freeUsdt - reservedUsdt) * 100) / 100);
@@ -892,12 +977,14 @@ export class DashboardServer {
             harvestCallbackPct,
             reason,
             recommendation,
-            updatedAt: Date.now()
+            updatedAt: Date.now(),
         };
     }
     /** Construye la respuesta a partir de la caché (síncrono, instantáneo) */
     getStatusData() {
-        const rawPositions = this.cachedPositions.length > 0 ? this.cachedPositions : this.readJson(".trailing-positions.json");
+        const rawPositions = this.cachedPositions.length > 0
+            ? this.cachedPositions
+            : this.readJson(".trailing-positions.json");
         const rawBuys = this.readJson(".trailing-buys.json");
         const copRate = this.getCopRate();
         let totalInvested = 0;
@@ -914,14 +1001,16 @@ export class DashboardServer {
         const positions = rawPositions.map(([symbolOrId, pos]) => {
             const sym = pos.symbol || symbolOrId.split("_")[0];
             const curPrice = this.prices[sym] || pos.buyPrice;
-            const savedMinGain = pos.customMinGainPct || (typeof symMinGains[sym] === "number" ? symMinGains[sym] : undefined);
-            const minGainPct = savedMinGain || (pos.strategy === "cazador_weekend" ? 1.50 : 0.80);
+            const savedMinGain = pos.customMinGainPct ||
+                (typeof symMinGains[sym] === "number" ? symMinGains[sym] : undefined);
+            const minGainPct = savedMinGain || (pos.strategy === "cazador_weekend" ? 1.5 : 0.8);
             const target08 = pos.buyPrice * (1 + minGainPct / 100);
             let gainPct = ((curPrice - pos.buyPrice) / pos.buyPrice) * 100;
             const progressPct = ((curPrice - pos.buyPrice) / (target08 - pos.buyPrice)) * 100;
             let pnlUsdt = pos.qty * curPrice - pos.investedUsdt;
             // Eliminar micro-ruido de redondeo de Binance (ej: -0.00003769 cuando curPrice == buyPrice)
-            if (Math.abs(gainPct) < 0.0001 || Math.abs(curPrice - pos.buyPrice) < 0.00000001) {
+            if (Math.abs(gainPct) < 0.0001 ||
+                Math.abs(curPrice - pos.buyPrice) < 0.00000001) {
                 gainPct = 0;
                 pnlUsdt = 0;
             }
@@ -980,7 +1069,7 @@ export class DashboardServer {
             };
         });
         const activeSymbolsSet = new Set(rawPositions.map(([p]) => (p || "").split("_")[0]));
-        const radarSymbols = this.trackedSymbols().filter(s => s !== "USDTCOP" && !activeSymbolsSet.has(s));
+        const radarSymbols = this.trackedSymbols().filter((s) => s !== "USDTCOP" && !activeSymbolsSet.has(s));
         const radar = radarSymbols.map((sym) => {
             const meta = this.radarMeta[sym];
             const watch = rawBuys.find(([s]) => s === sym)?.[1];
@@ -997,11 +1086,24 @@ export class DashboardServer {
             };
         });
         // TELEMETRÍA DE FUTUROS (MODO DESARROLLADOR / SIMULACIÓN)
-        let futuresState = { isSimulated: true, enabled: true, virtualBalanceUsdt: 30.0, startingBalanceUsdt: 30.0, maxActivePositions: 2, defaultMarginPerTrade: 5.0, defaultLeverage: 2, stopLossPct: 1.2, trailingTriggerPct: 0.8 };
+        let futuresState = {
+            isSimulated: true,
+            enabled: true,
+            virtualBalanceUsdt: 30.0,
+            startingBalanceUsdt: 30.0,
+            maxActivePositions: 2,
+            defaultMarginPerTrade: 5.0,
+            defaultLeverage: 2,
+            stopLossPct: 1.2,
+            trailingTriggerPct: 0.8,
+        };
         try {
             const f = path.resolve(process.cwd(), ".futures-sim-state.json");
             if (fs.existsSync(f))
-                futuresState = { ...futuresState, ...JSON.parse(fs.readFileSync(f, "utf-8")) };
+                futuresState = {
+                    ...futuresState,
+                    ...JSON.parse(fs.readFileSync(f, "utf-8")),
+                };
         }
         catch { }
         let rawFutPositions = [];
@@ -1040,18 +1142,24 @@ export class DashboardServer {
                 ...pos,
                 curPrice,
                 floatingPnlUsdt,
-                floatingRoePct
+                floatingRoePct,
             };
         });
         const futWins = rawFutTrades.filter((t) => t.netPnlUsdt > 0).length;
         const futLosses = rawFutTrades.filter((t) => t.netPnlUsdt <= 0).length;
-        const futWinRate = rawFutTrades.length > 0 ? ((futWins / rawFutTrades.length) * 100).toFixed(1) : "0.0";
+        const futWinRate = rawFutTrades.length > 0
+            ? ((futWins / rawFutTrades.length) * 100).toFixed(1)
+            : "0.0";
         const futRealizedPnl = rawFutTrades.reduce((acc, t) => acc + (t.netPnlUsdt || 0), 0);
         const futFloatingPnl = enrichedFutPositions.reduce((acc, p) => acc + (p.floatingPnlUsdt || 0), 0);
         const futLockedMargin = enrichedFutPositions.reduce((acc, p) => acc + (p.marginUsdt || 0), 0);
         const isSim = futuresState.isSimulated !== false;
-        const realFutBal = this.futuresBalance !== null ? this.futuresBalance : (futuresState.virtualBalanceUsdt || 14.57);
-        const displayedBalance = isSim ? (futuresState.virtualBalanceUsdt ?? 10) : realFutBal;
+        const realFutBal = this.futuresBalance !== null
+            ? this.futuresBalance
+            : futuresState.virtualBalanceUsdt || 14.57;
+        const displayedBalance = isSim
+            ? (futuresState.virtualBalanceUsdt ?? 10)
+            : realFutBal;
         const totalEquityUsdt = isSim
             ? Number((displayedBalance + futLockedMargin + futFloatingPnl).toFixed(4))
             : realFutBal;
@@ -1072,19 +1180,24 @@ export class DashboardServer {
                 floatingPnlUsdt: futFloatingPnl,
                 wins: futWins,
                 losses: futLosses,
-                winRate: futWinRate
-            }
+                winRate: futWinRate,
+            },
         };
         const spotCash = (this.usdtFree ?? 0) + (this.usdtEarn ?? 0);
         const futCash = !isSim ? realFutBal : 0;
         let realSpotPortfolioUsdt = 0;
         if (this.realSpotBalances.length > 0) {
             for (const bal of this.realSpotBalances) {
-                if (bal.asset === "USDT" || bal.asset === "LDUSDT" || bal.asset === "USDC" || bal.asset === "FDUSD") {
+                if (bal.asset === "USDT" ||
+                    bal.asset === "LDUSDT" ||
+                    bal.asset === "USDC" ||
+                    bal.asset === "FDUSD") {
                     realSpotPortfolioUsdt += bal.qty;
                 }
                 else {
-                    const cleanAsset = bal.asset.startsWith("LD") ? bal.asset.slice(2) : bal.asset;
+                    const cleanAsset = bal.asset.startsWith("LD")
+                        ? bal.asset.slice(2)
+                        : bal.asset;
                     const pLive = this.prices[`${cleanAsset}USDT`] || 0;
                     if (pLive > 0)
                         realSpotPortfolioUsdt += bal.qty * pLive;
@@ -1092,11 +1205,13 @@ export class DashboardServer {
             }
         }
         const total = realSpotPortfolioUsdt > 0
-            ? (realSpotPortfolioUsdt + futCash)
-            : (positionsValue + spotCash + futCash);
+            ? realSpotPortfolioUsdt + futCash
+            : positionsValue + spotCash + futCash;
         const p = this.pnl;
         // SINCRONIZACIÓN HÍBRIDA: Fusionar trades locales del bot con la auditoría de Binance
-        let localLedger = this.cachedDbTrades && this.cachedDbTrades.length > 0 ? this.cachedDbTrades : [];
+        let localLedger = this.cachedDbTrades && this.cachedDbTrades.length > 0
+            ? this.cachedDbTrades
+            : [];
         if (!localLedger.length) {
             try {
                 const f = path.resolve(process.cwd(), ".closed-trades.json");
@@ -1109,7 +1224,7 @@ export class DashboardServer {
         const syncMap = new Map();
         // 1. Cargar ciclos de Binance
         for (const c of binanceCycles) {
-            const key = String(c.orderId || (c.symbol + "_" + Math.round(c.time / 1000)));
+            const key = String(c.orderId || c.symbol + "_" + Math.round(c.time / 1000));
             syncMap.set(key, {
                 symbol: c.symbol,
                 orderId: c.orderId,
@@ -1121,7 +1236,7 @@ export class DashboardServer {
                 proceedsUsdt: c.proceedsUsdt,
                 feesUsdt: c.feesUsdt,
                 pnlUsdt: c.pnlUsdt,
-                pnlPct: c.pnlPct
+                pnlPct: c.pnlPct,
             });
         }
         // 2. Fusionar trades locales (Supabase) con deduplicación e igualación de costo por sub-lote
@@ -1148,15 +1263,17 @@ export class DashboardServer {
                 if (existing && typeof l.pnlUsdt === "number") {
                     existing.avgBuy = l.buyPrice || existing.avgBuy;
                     existing.avgSell = l.sellPrice || existing.avgSell;
-                    existing.costUsdt = l.costUsdt || (existing.qty * (l.buyPrice || existing.avgBuy));
+                    existing.costUsdt =
+                        l.costUsdt || existing.qty * (l.buyPrice || existing.avgBuy);
                     existing.proceedsUsdt = l.proceedsUsdt || existing.proceedsUsdt;
-                    existing.feesUsdt = l.feesUsdt !== undefined ? l.feesUsdt : existing.feesUsdt;
+                    existing.feesUsdt =
+                        l.feesUsdt !== undefined ? l.feesUsdt : existing.feesUsdt;
                     existing.pnlUsdt = l.pnlUsdt;
                     existing.pnlPct = l.pnlPct !== undefined ? l.pnlPct : existing.pnlPct;
                 }
             }
             else {
-                const key = String(l.orderId || (l.symbol + "_" + Math.round(l.time / 1000)));
+                const key = String(l.orderId || l.symbol + "_" + Math.round(l.time / 1000));
                 if (!syncMap.has(key)) {
                     syncMap.set(key, {
                         symbol: l.symbol,
@@ -1169,20 +1286,25 @@ export class DashboardServer {
                         proceedsUsdt: l.proceedsUsdt,
                         feesUsdt: l.feesUsdt,
                         pnlUsdt: l.pnlUsdt,
-                        pnlPct: l.pnlPct
+                        pnlPct: l.pnlPct,
                     });
                 }
             }
         }
         const allMergedCycles = Array.from(syncMap.values()).sort((a, b) => a.time - b.time);
-        const grossWinsUsdt = allMergedCycles.filter((c) => (c.pnlUsdt || 0) >= 0).reduce((acc, c) => acc + (c.pnlUsdt || 0), 0);
-        const grossLossesUsdt = allMergedCycles.filter((c) => (c.pnlUsdt || 0) < 0).reduce((acc, c) => acc + (c.pnlUsdt || 0), 0);
+        const grossWinsUsdt = allMergedCycles
+            .filter((c) => (c.pnlUsdt || 0) >= 0)
+            .reduce((acc, c) => acc + (c.pnlUsdt || 0), 0);
+        const grossLossesUsdt = allMergedCycles
+            .filter((c) => (c.pnlUsdt || 0) < 0)
+            .reduce((acc, c) => acc + (c.pnlUsdt || 0), 0);
         const totalMergedPnl = grossWinsUsdt + grossLossesUsdt;
         const totalWins = allMergedCycles.filter((c) => (c.pnlUsdt || 0) >= 0).length;
         const totalLosses = allMergedCycles.filter((c) => (c.pnlUsdt || 0) < 0).length;
         const totalCycles = allMergedCycles.length;
         const calculatedWinRate = totalCycles > 0 ? Math.round((totalWins / totalCycles) * 100) : 100;
-        const uniqueOpenCoins = new Set(positions.map((pos) => pos.symbol)).size;
+        const uniqueOpenCoins = new Set(positions.map((pos) => pos.symbol))
+            .size;
         return {
             updatedAt: new Date().toISOString(),
             pricesFresh: Date.now() - this.lastPriceOk < 15000,
@@ -1263,12 +1385,30 @@ export class DashboardServer {
             macroNewsState: this.cachedMacroNewsState || null,
             disabledBuySymbols: this.cachedDisabledBuySymbols || [],
             shadowCaptures: Object.values(this.cachedShadowCaptures || {}),
-            watchlistSymbols: this.cachedWatchlistSymbols || ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT", "PEPEUSDT", "DOGEUSDT"],
+            watchlistSymbols: this.cachedWatchlistSymbols || [
+                "BTCUSDT",
+                "ETHUSDT",
+                "SOLUSDT",
+                "BNBUSDT",
+                "XRPUSDT",
+                "AVAXUSDT",
+                "NEARUSDT",
+                "SUIUSDT",
+                "PEPEUSDT",
+                "DOGEUSDT",
+            ],
             futuresTelemetry,
             recoveryTracker: (() => {
-                const baseTracker = this.cachedRecoveryTracker || this.getRecoveryTracker() || { targetUsdt: 100.00, recoveredUsdt: 0, tradesCount: 0 };
+                const baseTracker = this.cachedRecoveryTracker ||
+                    this.getRecoveryTracker() || {
+                    targetUsdt: 100.0,
+                    recoveredUsdt: 0,
+                    tradesCount: 0,
+                };
                 const crisis = this.cachedCrisisRecovery;
-                if (crisis && crisis.enabled && (crisis.historyResetAt || crisis.startedAt)) {
+                if (crisis &&
+                    crisis.enabled &&
+                    (crisis.historyResetAt || crisis.startedAt)) {
                     const sinceTs = Number(crisis.historyResetAt || crisis.startedAt) || 0;
                     let crisisWinsUsdt = 0;
                     let crisisWinsCount = 0;
@@ -1290,7 +1430,9 @@ export class DashboardServer {
                     const crisisTarget = parseFloat((baseDebt + newLossesSinceResetUsdt).toFixed(4));
                     const grossRecovered = parseFloat(crisisWinsUsdt.toFixed(4));
                     const debtRemaining = Math.max(0, parseFloat((crisisTarget - grossRecovered).toFixed(4)));
-                    const amortizedPct = crisisTarget > 0 ? Math.min(100, Math.round((grossRecovered / crisisTarget) * 100)) : 100;
+                    const amortizedPct = crisisTarget > 0
+                        ? Math.min(100, Math.round((grossRecovered / crisisTarget) * 100))
+                        : 100;
                     const netRecovered = parseFloat((grossRecovered - crisisTarget).toFixed(4));
                     return {
                         crisisMode: true,
@@ -1306,10 +1448,10 @@ export class DashboardServer {
                         debtAmortizedPct: amortizedPct,
                         recoveredUsdt: grossRecovered,
                         remainingUsdt: debtRemaining,
-                        tradesCount: crisisWinsCount
+                        tradesCount: crisisWinsCount,
                     };
                 }
-                const debtTarget = baseTracker.targetUsdt || 100.00;
+                const debtTarget = baseTracker.targetUsdt || 100.0;
                 const grossRecovered = Math.max(0, parseFloat(grossWinsUsdt.toFixed(4)));
                 const historicalLosses = Math.max(15.38, parseFloat(Math.abs(grossLossesUsdt).toFixed(4)));
                 const debtRemaining = Math.max(0, parseFloat((historicalLosses - grossRecovered).toFixed(4)));
@@ -1325,14 +1467,21 @@ export class DashboardServer {
                     debtAmortizedPct: amortizedPct,
                     recoveredUsdt: grossRecovered,
                     remainingUsdt: debtRemaining,
-                    tradesCount: totalWins
+                    tradesCount: totalWins,
                 };
             })(),
             fridayBenchmark: (() => {
                 try {
                     const cachedRanges = marketRangesManager.getCalculatedRanges();
-                    const symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "DOGEUSDT", "PEPEUSDT"];
-                    const items = symbols.map(sym => {
+                    const symbols = [
+                        "BTCUSDT",
+                        "ETHUSDT",
+                        "SOLUSDT",
+                        "BNBUSDT",
+                        "DOGEUSDT",
+                        "PEPEUSDT",
+                    ];
+                    const items = symbols.map((sym) => {
                         const curP = this.prices[sym] || cachedRanges[sym]?.curPrice || 0;
                         const dyn = marketRangesManager.getWeekendDynamicBounce(sym, curP);
                         const r = cachedRanges[sym];
@@ -1346,7 +1495,7 @@ export class DashboardServer {
                             dynamicBouncePct: dyn.dynamicBouncePct,
                             piso: r?.effectivePiso || 0,
                             techo: r?.effectiveTecho || dyn.fridayAnchorPrice,
-                            weekendRegime: r?.weekendRegime || "HIBERNACION_LATERAL"
+                            weekendRegime: r?.weekendRegime || "HIBERNACION_LATERAL",
                         };
                     });
                     const d = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Bogota" }));
@@ -1358,9 +1507,11 @@ export class DashboardServer {
                         isVeda,
                         dayStr,
                         timeDec,
-                        vedaLabel: isVeda ? "🛑 Veda de Compras Activa (Esperando Sábado 02:00 AM COT)" : "🟢 Cacería de Suelo Habilitada",
+                        vedaLabel: isVeda
+                            ? "🛑 Veda de Compras Activa (Esperando Sábado 02:00 AM COT)"
+                            : "🟢 Cacería de Suelo Habilitada",
                         items,
-                        updatedAt: Date.now()
+                        updatedAt: Date.now(),
                     };
                 }
                 catch {
@@ -1393,7 +1544,8 @@ export class DashboardServer {
     async updatePositionCustomParams(opts) {
         const cleanSym = (opts.symbol || "").split("_")[0];
         const matchesPos = (k, p) => (opts.id && (k === opts.id || p?.lotId === opts.id)) ||
-            (cleanSym && ((p?.symbol || k).split("_")[0] === cleanSym || k === cleanSym));
+            (cleanSym &&
+                ((p?.symbol || k).split("_")[0] === cleanSym || k === cleanSym));
         // 1. Actualizar caché en memoria del dashboard para que /api/status responda al instante
         const updatedPositions = [];
         for (const [k, p] of this.cachedPositions) {
@@ -1455,7 +1607,7 @@ export class DashboardServer {
             symbol: cleanSym,
             customCallbackPct: opts.customCallbackPct,
             customTimeframe: opts.customTimeframe,
-            customMinGainPct: opts.customMinGainPct
+            customMinGainPct: opts.customMinGainPct,
         });
     }
     async refreshCloudData() {
@@ -1474,41 +1626,61 @@ export class DashboardServer {
                         buyPrice: p.buyPrice || p.buy_price || 0,
                         qty: p.qty || 0,
                         investedUsdt: p.investedUsdt || p.invested_usdt || 0,
-                        highestPrice: p.highestPrice || p.highest_price || p.buyPrice || p.buy_price || 0,
+                        highestPrice: p.highestPrice ||
+                            p.highest_price ||
+                            p.buyPrice ||
+                            p.buy_price ||
+                            0,
                         activated: p.activated === true,
                         buyTime: p.buyTime || p.buy_time || Date.now(),
                         strategy: p.strategy || "trailing_rebound",
                         customCallbackPct: p.customCallbackPct ?? p.custom_callback_pct ?? null,
                         customTimeframe: p.customTimeframe ?? p.custom_timeframe ?? null,
-                        partialProfitTaken: p.partialProfitTaken === true || p.partial_profit_taken === true
-                    }
+                        partialProfitTaken: p.partialProfitTaken === true ||
+                            p.partial_profit_taken === true,
+                    },
                 ]);
             }
             const controls = await supabaseDb.loadStrategyControls();
             if (controls && controls.recoveryTracker) {
                 this.cachedRecoveryTracker = controls.recoveryTracker;
             }
-            if (controls && controls.strategySettings && controls.strategySettings.crisisRecovery) {
+            if (controls &&
+                controls.strategySettings &&
+                controls.strategySettings.crisisRecovery) {
                 this.cachedCrisisRecovery = controls.strategySettings.crisisRecovery;
             }
-            if (controls && controls.strategySettings && controls.strategySettings.macroNewsState) {
+            if (controls &&
+                controls.strategySettings &&
+                controls.strategySettings.macroNewsState) {
                 this.cachedMacroNewsState = controls.strategySettings.macroNewsState;
             }
             if (controls && controls.strategySettings) {
                 if (Array.isArray(controls.strategySettings.disabledBuySymbols)) {
-                    this.cachedDisabledBuySymbols = controls.strategySettings.disabledBuySymbols;
+                    this.cachedDisabledBuySymbols =
+                        controls.strategySettings.disabledBuySymbols;
                 }
-                if (controls.strategySettings.shadowCaptures && typeof controls.strategySettings.shadowCaptures === "object") {
+                if (controls.strategySettings.shadowCaptures &&
+                    typeof controls.strategySettings.shadowCaptures === "object") {
                     this.cachedShadowCaptures = controls.strategySettings.shadowCaptures;
                 }
                 else {
                     this.cachedShadowCaptures = {};
                 }
                 const coreW = Array.isArray(controls.coreWatchlist || controls.strategySettings.coreWatchlist)
-                    ? (controls.coreWatchlist || controls.strategySettings.coreWatchlist)
-                    : ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "AVAXUSDT", "NEARUSDT", "SUIUSDT"];
+                    ? controls.coreWatchlist || controls.strategySettings.coreWatchlist
+                    : [
+                        "BTCUSDT",
+                        "ETHUSDT",
+                        "SOLUSDT",
+                        "BNBUSDT",
+                        "XRPUSDT",
+                        "AVAXUSDT",
+                        "NEARUSDT",
+                        "SUIUSDT",
+                    ];
                 const memeW = Array.isArray(controls.memeWatchlist || controls.strategySettings.memeWatchlist)
-                    ? (controls.memeWatchlist || controls.strategySettings.memeWatchlist)
+                    ? controls.memeWatchlist || controls.strategySettings.memeWatchlist
                     : ["PEPEUSDT", "DOGEUSDT"];
                 this.cachedWatchlistSymbols = Array.from(new Set([...coreW, ...memeW]));
             }
@@ -1643,21 +1815,26 @@ export class DashboardServer {
                 dirtyPositions = true;
                 continue;
             }
-            // 2. Auto-Breakeven al alcanzar +2.0% ROE neto: mueve SL a +0.20% precio (+0.50% ROE garantizado)
-            if (!pos.breakevenLocked && roePct >= 2.0) {
+            // 2. Calcular umbral dinámico para que el Trailing TP SIEMPRE cierre POR ENCIMA del Stop-Loss (R:R >= 1.25:1)
+            const slPctEff = pos.stopLossPct && pos.stopLossPct > 0 ? pos.stopLossPct : 0.8;
+            const slRoeRisk = slPctEff * (pos.leverage || 5) + 0.5; // pérdida máx ROE aprox. incluyendo comisiones
+            const breakevenTriggerRoe = Math.max(2.5, Number((slRoeRisk * 0.65).toFixed(2)));
+            const trailingTriggerRoe = Math.max(5.0, Number((slRoeRisk * 1.25).toFixed(2)));
+            // Auto-Breakeven: protege la operación en positivo (+0.30% precio ≈ +1.0% ROE neto a 5x)
+            if (!pos.breakevenLocked && roePct >= breakevenTriggerRoe) {
                 pos.breakevenLocked = true;
                 pos.stopLossPrice = pos.side === "LONG"
-                    ? pos.entryPrice * 1.0020
-                    : pos.entryPrice * 0.9980;
+                    ? pos.entryPrice * 1.0030
+                    : pos.entryPrice * 0.9970;
                 dirtyPositions = true;
                 this.notifier.send(`🔒 <b>BREAKEVEN ACTIVADO (SCALPING SIM)</b>\n\n` +
                     `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
                     `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
-                    `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida).`).catch(() => { });
+                    `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida; meta Trailing TP > +${trailingTriggerRoe.toFixed(1)}% ROE).`).catch(() => { });
             }
-            // 3. Trailing Take Profit automático desde +2.5% ROE neto (callback 0.22% precio ≈ 1.1% ROE a 5x)
-            const cb = 0.0022;
-            if (!pos.trailingActive && roePct >= 2.5) {
+            // 3. Trailing Take Profit automático SIEMPRE superior al Stop-Loss (R:R >= 1.25:1, callback 0.20% precio)
+            const cb = 0.0020;
+            if (!pos.trailingActive && roePct >= trailingTriggerRoe) {
                 pos.trailingActive = true;
                 pos.peakPrice = curP;
                 pos.trailingStopPrice = pos.side === "LONG" ? curP * (1 - cb) : curP * (1 + cb);
@@ -1753,15 +1930,15 @@ export class DashboardServer {
             drawnLines: {
                 BTCUSDT: { piso: null, techo: null },
                 SOLUSDT: { piso: null, techo: null },
-                ETHUSDT: { piso: null, techo: null }
+                ETHUSDT: { piso: null, techo: null },
             },
             stats: {
                 totalTrades: 0,
                 wins: 0,
                 losses: 0,
                 winRate: 0,
-                averageScore: 0
-            }
+                averageScore: 0,
+            },
         };
     }
     savePracticeState(state) {
@@ -1792,7 +1969,8 @@ export class DashboardServer {
                 return;
             }
             // --- APIS DE MICRO-SCALPING SIMULADOR ($100 VIRTUAL) ---
-            if (parsedUrl.pathname === "/api/micro-scalper/state" && req.method === "GET") {
+            if (parsedUrl.pathname === "/api/micro-scalper/state" &&
+                req.method === "GET") {
                 try {
                     const f = path.resolve(process.cwd(), ".micro-scalper-sim.json");
                     let state = {
@@ -1806,14 +1984,14 @@ export class DashboardServer {
                         losses: 0,
                         winRatePct: 0.0,
                         positions: [],
-                        history: []
+                        history: [],
                     };
                     if (fs.existsSync(f)) {
                         state = { ...state, ...JSON.parse(fs.readFileSync(f, "utf-8")) };
                     }
                     res.writeHead(200, {
                         "Content-Type": "application/json; charset=utf-8",
-                        "Cache-Control": "no-store"
+                        "Cache-Control": "no-store",
                     });
                     res.end(JSON.stringify(state));
                 }
@@ -1823,9 +2001,10 @@ export class DashboardServer {
                 }
                 return;
             }
-            if (parsedUrl.pathname === "/api/micro-scalper/toggle" && req.method === "POST") {
+            if (parsedUrl.pathname === "/api/micro-scalper/toggle" &&
+                req.method === "POST") {
                 let body = "";
-                req.on("data", chunk => (body += chunk));
+                req.on("data", (chunk) => (body += chunk));
                 req.on("end", () => {
                     try {
                         const data = JSON.parse(body || "{}");
@@ -1841,7 +2020,7 @@ export class DashboardServer {
                             losses: 0,
                             winRatePct: 0.0,
                             positions: [],
-                            history: []
+                            history: [],
                         };
                         if (fs.existsSync(f)) {
                             state = { ...state, ...JSON.parse(fs.readFileSync(f, "utf-8")) };
@@ -1864,7 +2043,8 @@ export class DashboardServer {
                 });
                 return;
             }
-            if (parsedUrl.pathname === "/api/micro-scalper/reset" && req.method === "POST") {
+            if (parsedUrl.pathname === "/api/micro-scalper/reset" &&
+                req.method === "POST") {
                 try {
                     const f = path.resolve(process.cwd(), ".micro-scalper-sim.json");
                     const state = {
@@ -1879,7 +2059,7 @@ export class DashboardServer {
                         winRatePct: 0.0,
                         positions: [],
                         history: [],
-                        lastUpdate: Date.now()
+                        lastUpdate: Date.now(),
                     };
                     fs.writeFileSync(f, JSON.stringify(state, null, 2), "utf-8");
                     res.writeHead(200, { "Content-Type": "application/json" });
@@ -1892,12 +2072,13 @@ export class DashboardServer {
                 return;
             }
             // --- APIS DE ACADEMIA & SIMULADOR DE VELAS ---
-            if (parsedUrl.pathname === "/api/practice/state" && req.method === "GET") {
+            if (parsedUrl.pathname === "/api/practice/state" &&
+                req.method === "GET") {
                 try {
                     const state = this.getPracticeState();
                     res.writeHead(200, {
                         "Content-Type": "application/json; charset=utf-8",
-                        "Cache-Control": "no-store"
+                        "Cache-Control": "no-store",
                     });
                     res.end(JSON.stringify(state));
                 }
@@ -1907,7 +2088,8 @@ export class DashboardServer {
                 }
                 return;
             }
-            if (parsedUrl.pathname === "/api/practice/klines" && req.method === "GET") {
+            if (parsedUrl.pathname === "/api/practice/klines" &&
+                req.method === "GET") {
                 try {
                     const symbol = (parsedUrl.searchParams.get("symbol") || "SOLUSDT").toUpperCase();
                     const interval = parsedUrl.searchParams.get("interval") || "1m";
@@ -1917,7 +2099,7 @@ export class DashboardServer {
                     const data = await response.json();
                     res.writeHead(200, {
                         "Content-Type": "application/json; charset=utf-8",
-                        "Access-Control-Allow-Origin": "*"
+                        "Access-Control-Allow-Origin": "*",
                     });
                     res.end(JSON.stringify(data));
                 }
@@ -1927,9 +2109,10 @@ export class DashboardServer {
                 }
                 return;
             }
-            if (parsedUrl.pathname === "/api/practice/lines" && req.method === "POST") {
+            if (parsedUrl.pathname === "/api/practice/lines" &&
+                req.method === "POST") {
                 let body = "";
-                req.on("data", chunk => (body += chunk));
+                req.on("data", (chunk) => (body += chunk));
                 req.on("end", () => {
                     try {
                         const data = JSON.parse(body || "{}");
@@ -1938,8 +2121,12 @@ export class DashboardServer {
                             state.drawnLines = {};
                         if (data.symbol) {
                             state.drawnLines[data.symbol] = {
-                                piso: data.piso !== undefined ? data.piso : (state.drawnLines[data.symbol]?.piso ?? null),
-                                techo: data.techo !== undefined ? data.techo : (state.drawnLines[data.symbol]?.techo ?? null)
+                                piso: data.piso !== undefined
+                                    ? data.piso
+                                    : (state.drawnLines[data.symbol]?.piso ?? null),
+                                techo: data.techo !== undefined
+                                    ? data.techo
+                                    : (state.drawnLines[data.symbol]?.techo ?? null),
                             };
                         }
                         this.savePracticeState(state);
@@ -1953,9 +2140,10 @@ export class DashboardServer {
                 });
                 return;
             }
-            if (parsedUrl.pathname === "/api/practice/reset" && req.method === "POST") {
+            if (parsedUrl.pathname === "/api/practice/reset" &&
+                req.method === "POST") {
                 let body = "";
-                req.on("data", chunk => (body += chunk));
+                req.on("data", (chunk) => (body += chunk));
                 req.on("end", () => {
                     try {
                         const data = JSON.parse(body || "{}");
@@ -1973,8 +2161,8 @@ export class DashboardServer {
                                 wins: 0,
                                 losses: 0,
                                 winRate: 0,
-                                averageScore: 0
-                            }
+                                averageScore: 0,
+                            },
                         };
                         this.savePracticeState(state);
                         res.writeHead(200, { "Content-Type": "application/json" });
@@ -1987,9 +2175,10 @@ export class DashboardServer {
                 });
                 return;
             }
-            if (parsedUrl.pathname === "/api/practice/trade" && req.method === "POST") {
+            if (parsedUrl.pathname === "/api/practice/trade" &&
+                req.method === "POST") {
                 let body = "";
-                req.on("data", chunk => (body += chunk));
+                req.on("data", (chunk) => (body += chunk));
                 req.on("end", () => {
                     try {
                         const data = JSON.parse(body || "{}");
@@ -2018,9 +2207,20 @@ export class DashboardServer {
                             const wins = state.history.filter((h) => h.pnl > 0).length;
                             const losses = state.history.filter((h) => h.pnl < 0).length;
                             const winRate = total > 0 ? parseFloat(((wins / total) * 100).toFixed(1)) : 0;
-                            const scores = state.history.filter((h) => typeof h.evaluation?.score === "number").map((h) => h.evaluation.score);
-                            const avgScore = scores.length > 0 ? parseFloat((scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1)) : 0;
-                            state.stats = { totalTrades: total, wins, losses, winRate, averageScore: avgScore };
+                            const scores = state.history
+                                .filter((h) => typeof h.evaluation?.score === "number")
+                                .map((h) => h.evaluation.score);
+                            const avgScore = scores.length > 0
+                                ? parseFloat((scores.reduce((a, b) => a + b, 0) /
+                                    scores.length).toFixed(1))
+                                : 0;
+                            state.stats = {
+                                totalTrades: total,
+                                wins,
+                                losses,
+                                winRate,
+                                averageScore: avgScore,
+                            };
                         }
                         else if (data.type === "EVALUATE_ONLY") {
                             if (!state.evaluations)
@@ -2044,14 +2244,19 @@ export class DashboardServer {
             if (parsedUrl.pathname === "/api/ranges" && req.method === "GET") {
                 try {
                     const controls = await this.loadControls();
-                    const core = controls?.coreWatchlist || ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"];
+                    const core = controls?.coreWatchlist || [
+                        "BTCUSDT",
+                        "ETHUSDT",
+                        "SOLUSDT",
+                        "BNBUSDT",
+                    ];
                     const meme = controls?.memeWatchlist || ["DOGEUSDT", "PEPEUSDT"];
                     const symbols = Array.from(new Set([...core, ...meme, "BTCUSDT", "ETHUSDT"]));
                     const forceRefresh = parsedUrl.searchParams.get("refresh") === "true";
                     const ranges = await marketRangesManager.getMarketRanges(symbols, forceRefresh);
                     res.writeHead(200, {
                         "Content-Type": "application/json; charset=utf-8",
-                        "Cache-Control": "no-store"
+                        "Cache-Control": "no-store",
                     });
                     res.end(JSON.stringify({ ok: true, ranges, symbols }));
                 }
@@ -2063,7 +2268,7 @@ export class DashboardServer {
             }
             if (parsedUrl.pathname === "/api/ranges" && req.method === "POST") {
                 let body = "";
-                req.on("data", chunk => (body += chunk));
+                req.on("data", (chunk) => (body += chunk));
                 req.on("end", async () => {
                     try {
                         const data = JSON.parse(body || "{}");
@@ -2074,11 +2279,25 @@ export class DashboardServer {
                         }
                         const sym = data.symbol.toUpperCase();
                         const updated = await marketRangesManager.saveSettings(sym, {
-                            manualPiso: data.manualPiso !== undefined ? (data.manualPiso === null || data.manualPiso === "" ? null : parseFloat(data.manualPiso)) : undefined,
-                            manualTecho: data.manualTecho !== undefined ? (data.manualTecho === null || data.manualTecho === "" ? null : parseFloat(data.manualTecho)) : undefined,
-                            useManual: data.useManual !== undefined ? Boolean(data.useManual) : undefined,
-                            maxBuyPct: data.maxBuyPct !== undefined ? parseFloat(data.maxBuyPct) : undefined,
-                            shieldActive: data.shieldActive !== undefined ? Boolean(data.shieldActive) : undefined
+                            manualPiso: data.manualPiso !== undefined
+                                ? data.manualPiso === null || data.manualPiso === ""
+                                    ? null
+                                    : parseFloat(data.manualPiso)
+                                : undefined,
+                            manualTecho: data.manualTecho !== undefined
+                                ? data.manualTecho === null || data.manualTecho === ""
+                                    ? null
+                                    : parseFloat(data.manualTecho)
+                                : undefined,
+                            useManual: data.useManual !== undefined
+                                ? Boolean(data.useManual)
+                                : undefined,
+                            maxBuyPct: data.maxBuyPct !== undefined
+                                ? parseFloat(data.maxBuyPct)
+                                : undefined,
+                            shieldActive: data.shieldActive !== undefined
+                                ? Boolean(data.shieldActive)
+                                : undefined,
                         });
                         // Sincronizar en controles de la app
                         const controls = await this.loadControls();
@@ -2088,7 +2307,11 @@ export class DashboardServer {
                         }
                         const refreshed = await marketRangesManager.getMarketRanges([sym], true);
                         res.writeHead(200, { "Content-Type": "application/json" });
-                        res.end(JSON.stringify({ ok: true, range: refreshed[sym], allSettings: updated }));
+                        res.end(JSON.stringify({
+                            ok: true,
+                            range: refreshed[sym],
+                            allSettings: updated,
+                        }));
                     }
                     catch (e) {
                         res.writeHead(500, { "Content-Type": "application/json" });
@@ -2097,10 +2320,16 @@ export class DashboardServer {
                 });
                 return;
             }
-            if (parsedUrl.pathname === "/api/ranges/auto-detect" && req.method === "POST") {
+            if (parsedUrl.pathname === "/api/ranges/auto-detect" &&
+                req.method === "POST") {
                 try {
                     const controls = await this.loadControls();
-                    const core = controls?.coreWatchlist || ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"];
+                    const core = controls?.coreWatchlist || [
+                        "BTCUSDT",
+                        "ETHUSDT",
+                        "SOLUSDT",
+                        "BNBUSDT",
+                    ];
                     const meme = controls?.memeWatchlist || ["DOGEUSDT", "PEPEUSDT"];
                     const symbols = Array.from(new Set([...core, ...meme, "BTCUSDT", "ETHUSDT"]));
                     const ranges = await marketRangesManager.getMarketRanges(symbols, true);
@@ -2113,10 +2342,17 @@ export class DashboardServer {
                 }
                 return;
             }
-            if ((parsedUrl.pathname === "/api/ranges/study-weekend" || parsedUrl.pathname === "/api/ranges/study") && (req.method === "POST" || req.method === "GET")) {
+            if ((parsedUrl.pathname === "/api/ranges/study-weekend" ||
+                parsedUrl.pathname === "/api/ranges/study") &&
+                (req.method === "POST" || req.method === "GET")) {
                 try {
                     const controls = await this.loadControls();
-                    const core = controls?.coreWatchlist || ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"];
+                    const core = controls?.coreWatchlist || [
+                        "BTCUSDT",
+                        "ETHUSDT",
+                        "SOLUSDT",
+                        "BNBUSDT",
+                    ];
                     const meme = controls?.memeWatchlist || ["DOGEUSDT", "PEPEUSDT"];
                     const symbols = Array.from(new Set([...core, ...meme, "BTCUSDT", "ETHUSDT"]));
                     const ranges = await marketRangesManager.getMarketRanges(symbols, true);
@@ -2134,7 +2370,9 @@ export class DashboardServer {
                     const oppFile = path.resolve(process.cwd(), ".pending-opportunity.json");
                     const controls = await this.loadControls();
                     if (controls) {
-                        controls.autoPilot = controls.autoPilot !== false && controls.strategySettings?.autoPilot !== false;
+                        controls.autoPilot =
+                            controls.autoPilot !== false &&
+                                controls.strategySettings?.autoPilot !== false;
                         if (!controls.strategySettings)
                             controls.strategySettings = {};
                         controls.strategySettings.autoPilot = controls.autoPilot;
@@ -2428,7 +2666,10 @@ export class DashboardServer {
                 req.on("end", async () => {
                     try {
                         const data = JSON.parse(body || "{}");
-                        const rawSym = String(data.symbol || data.id || "").trim().toUpperCase().split("_")[0];
+                        const rawSym = String(data.symbol || data.id || "")
+                            .trim()
+                            .toUpperCase()
+                            .split("_")[0];
                         const sym = rawSym
                             ? rawSym.endsWith("USDT") || rawSym === "default"
                                 ? rawSym
@@ -2474,13 +2715,17 @@ export class DashboardServer {
                 req.on("end", async () => {
                     try {
                         const data = JSON.parse(body || "{}");
-                        const rawSym = String(data.symbol || data.id || "").trim().toUpperCase().split("_")[0];
+                        const rawSym = String(data.symbol || data.id || "")
+                            .trim()
+                            .toUpperCase()
+                            .split("_")[0];
                         const sym = rawSym
                             ? rawSym.endsWith("USDT") || rawSym === "default"
                                 ? rawSym
                                 : rawSym + "USDT"
                             : null;
-                        const cbPct = data.callbackPct !== undefined && !isNaN(parseFloat(data.callbackPct))
+                        const cbPct = data.callbackPct !== undefined &&
+                            !isNaN(parseFloat(data.callbackPct))
                             ? Math.max(0.1, Math.min(3.0, parseFloat(data.callbackPct)))
                             : null;
                         if (!sym || cbPct === null) {
@@ -2523,8 +2768,15 @@ export class DashboardServer {
                 req.on("end", async () => {
                     try {
                         const data = JSON.parse(body || "{}");
-                        const rawSym = String(data.symbol || "").trim().toUpperCase().split("_")[0];
-                        const sym = rawSym ? (rawSym.endsWith("USDT") ? rawSym : rawSym + "USDT") : "";
+                        const rawSym = String(data.symbol || "")
+                            .trim()
+                            .toUpperCase()
+                            .split("_")[0];
+                        const sym = rawSym
+                            ? rawSym.endsWith("USDT")
+                                ? rawSym
+                                : rawSym + "USDT"
+                            : "";
                         const enabled = data.enabled !== false;
                         if (!sym) {
                             res.writeHead(400, { "Content-Type": "application/json" });
@@ -2546,8 +2798,15 @@ export class DashboardServer {
                         controls.strategySettings.disabledBuySymbols = nextDisabled;
                         this.cachedDisabledBuySymbols = nextDisabled;
                         await this.saveControls(controls);
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-                        res.end(JSON.stringify({ success: true, symbol: sym, enabled, disabledBuySymbols: nextDisabled }));
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
+                        res.end(JSON.stringify({
+                            success: true,
+                            symbol: sym,
+                            enabled,
+                            disabledBuySymbols: nextDisabled,
+                        }));
                     }
                     catch (e) {
                         res.writeHead(400, { "Content-Type": "application/json" });
@@ -2563,14 +2822,19 @@ export class DashboardServer {
                 req.on("end", async () => {
                     try {
                         const data = JSON.parse(body || "{}");
-                        const rawSym = String(data.symbol || data.id || "").trim().toUpperCase().split("_")[0];
+                        const rawSym = String(data.symbol || data.id || "")
+                            .trim()
+                            .toUpperCase()
+                            .split("_")[0];
                         const sym = rawSym
                             ? rawSym.endsWith("USDT") || rawSym === "default"
                                 ? rawSym
                                 : rawSym + "USDT"
                             : null;
                         const isAutoMode = data.mode === "auto" || data.minGainPct === null;
-                        const mgPct = !isAutoMode && data.minGainPct !== undefined && !isNaN(parseFloat(data.minGainPct))
+                        const mgPct = !isAutoMode &&
+                            data.minGainPct !== undefined &&
+                            !isNaN(parseFloat(data.minGainPct))
                             ? Math.max(0.5, Math.min(25.0, parseFloat(data.minGainPct)))
                             : null;
                         if (!sym || (!isAutoMode && mgPct === null)) {
@@ -2669,7 +2933,7 @@ export class DashboardServer {
                             stopLossPct: 1.2,
                             trailingTriggerPct: 1.2,
                             trailingCallbackPct: 0.35,
-                            lastScanTime: 0
+                            lastScanTime: 0,
                         };
                         if (fs.existsSync(futStateF)) {
                             try {
@@ -2694,7 +2958,7 @@ export class DashboardServer {
                                 stopLossEnabled: true,
                                 stopLossPct: 1.2,
                                 leverage: 3,
-                                isSimulated: true
+                                isSimulated: true,
                             };
                         }
                         if (data.enabled !== undefined) {
@@ -2703,7 +2967,8 @@ export class DashboardServer {
                         }
                         if (data.isSimulated !== undefined) {
                             futSt.isSimulated = !!data.isSimulated;
-                            controls.strategySettings.futures.isSimulated = !!data.isSimulated;
+                            controls.strategySettings.futures.isSimulated =
+                                !!data.isSimulated;
                         }
                         if (data.marginPerTrade !== undefined) {
                             const m = parseFloat(data.marginPerTrade);
@@ -2771,14 +3036,21 @@ export class DashboardServer {
                             futSt.leverageMode = data.leverageMode;
                             if (!controls.strategySettings.futures)
                                 controls.strategySettings.futures = {};
-                            controls.strategySettings.futures.leverageMode = data.leverageMode;
+                            controls.strategySettings.futures.leverageMode =
+                                data.leverageMode;
                         }
                         controls.updatedAt = Date.now();
                         fs.writeFileSync(futStateF, JSON.stringify(futSt, null, 2), "utf-8");
                         supabaseDb.saveStrategyControls(controls).catch(() => { });
                         fs.writeFileSync(ctrlFile, JSON.stringify(controls, null, 2), "utf-8");
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-                        res.end(JSON.stringify({ success: true, state: futSt, controls: controls.strategies }));
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
+                        res.end(JSON.stringify({
+                            success: true,
+                            state: futSt,
+                            controls: controls.strategies,
+                        }));
                     }
                     catch (e) {
                         res.writeHead(400, { "Content-Type": "application/json" });
@@ -2791,7 +3063,9 @@ export class DashboardServer {
                 req.method === "GET") {
                 (async () => {
                     try {
-                        const sym = String(parsedUrl.searchParams.get("symbol") || "BTCUSDT").trim().toUpperCase();
+                        const sym = String(parsedUrl.searchParams.get("symbol") || "BTCUSDT")
+                            .trim()
+                            .toUpperCase();
                         const interval = ["1m", "5m", "15m"].includes(String(parsedUrl.searchParams.get("interval") || "5m"))
                             ? String(parsedUrl.searchParams.get("interval") || "5m")
                             : "5m";
@@ -2816,7 +3090,7 @@ export class DashboardServer {
                             l: parseFloat(k[3]),
                             c: parseFloat(k[4]),
                             volQuote: parseFloat(k[7] || "0"),
-                            buyQuote: parseFloat(k[10] || "0")
+                            buyQuote: parseFloat(k[10] || "0"),
                         }));
                         const closes = candles.map((c) => c.c);
                         const curPrice = closes.length > 0 ? closes[closes.length - 1] : 0;
@@ -2829,7 +3103,9 @@ export class DashboardServer {
                             else
                                 ema20Series.push(closes[i] * kEma + ema20Series[i - 1] * (1 - kEma));
                         }
-                        const ema20 = ema20Series.length > 0 ? ema20Series[ema20Series.length - 1] : curPrice;
+                        const ema20 = ema20Series.length > 0
+                            ? ema20Series[ema20Series.length - 1]
+                            : curPrice;
                         // Calcular RSI(14)
                         let rsi14 = 50;
                         if (closes.length >= 15) {
@@ -2866,22 +3142,36 @@ export class DashboardServer {
                                         const pctMoveNow = pos.side === "LONG"
                                             ? (curPrice - pos.entryPrice) / pos.entryPrice
                                             : (pos.entryPrice - curPrice) / pos.entryPrice;
-                                        const roeNow = pos.marginUsdt > 0 ? ((pos.notionalUsdt * pctMoveNow) / pos.marginUsdt) * 100 : 0;
+                                        const roeNow = pos.marginUsdt > 0
+                                            ? ((pos.notionalUsdt * pctMoveNow) / pos.marginUsdt) *
+                                                100
+                                            : 0;
                                         // Stop-Loss SIEMPRE automático (protección de capital); Take Profit manual en Auto-Entradas
                                         const hitLiq = roeNow <= -90;
-                                        const hitSl = pos.stopLossPrice > 0 && (pos.side === "LONG" ? curPrice <= pos.stopLossPrice : curPrice >= pos.stopLossPrice);
+                                        const hitSl = pos.stopLossPrice > 0 &&
+                                            (pos.side === "LONG"
+                                                ? curPrice <= pos.stopLossPrice
+                                                : curPrice >= pos.stopLossPrice);
                                         const tpPrice = pos.trailingTriggerPrice || 0;
-                                        const hitTp = !pos.manualExitOnly && tpPrice > 0 && (pos.side === "LONG" ? curPrice >= tpPrice : curPrice <= tpPrice);
+                                        const hitTp = !pos.manualExitOnly &&
+                                            tpPrice > 0 &&
+                                            (pos.side === "LONG"
+                                                ? curPrice >= tpPrice
+                                                : curPrice <= tpPrice);
                                         if (hitLiq || hitSl || hitTp) {
                                             const pctMove = pos.side === "LONG"
                                                 ? (curPrice - pos.entryPrice) / pos.entryPrice
                                                 : (pos.entryPrice - curPrice) / pos.entryPrice;
                                             const grossPnl = pos.notionalUsdt * pctMove;
-                                            const openFee = pos.openFeeUsdt !== undefined ? pos.openFeeUsdt : pos.notionalUsdt * 0.0005;
+                                            const openFee = pos.openFeeUsdt !== undefined
+                                                ? pos.openFeeUsdt
+                                                : pos.notionalUsdt * 0.0005;
                                             const exitFee = pos.notionalUsdt * 0.0005;
                                             const netPnl = grossPnl - openFee - exitFee;
                                             const creditBack = pos.marginUsdt + grossPnl - exitFee;
-                                            const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
+                                            const roePct = pos.marginUsdt > 0
+                                                ? (netPnl / pos.marginUsdt) * 100
+                                                : 0;
                                             newlyClosed.push({
                                                 id: pos.id,
                                                 symbol: pos.symbol,
@@ -2899,7 +3189,7 @@ export class DashboardServer {
                                                 feesUsdt: Number((openFee + exitFee).toFixed(4)),
                                                 netPnlUsdt: Number(netPnl.toFixed(4)),
                                                 roePct: Number(roePct.toFixed(2)),
-                                                _creditBack: creditBack
+                                                _creditBack: creditBack,
                                             });
                                             continue;
                                         }
@@ -2908,11 +3198,17 @@ export class DashboardServer {
                                 }
                                 if (newlyClosed.length > 0) {
                                     fs.writeFileSync(futPosF, JSON.stringify(remaining, null, 2), "utf-8");
-                                    let st = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10 };
+                                    let st = {
+                                        isSimulated: true,
+                                        enabled: false,
+                                        virtualBalanceUsdt: 10,
+                                        startingBalanceUsdt: 10,
+                                    };
                                     if (fs.existsSync(futStateF))
                                         st = JSON.parse(fs.readFileSync(futStateF, "utf-8"));
                                     for (const c of newlyClosed) {
-                                        st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 10) + (c._creditBack ?? (c.marginUsdt + c.netPnlUsdt))).toFixed(4));
+                                        st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 10) +
+                                            (c._creditBack ?? c.marginUsdt + c.netPnlUsdt)).toFixed(4));
                                         delete c._creditBack;
                                     }
                                     fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
@@ -2928,38 +3224,52 @@ export class DashboardServer {
                         // Mensajes educativos contextuales en tiempo real
                         const emaHint = emaDiffPct > 0.12
                             ? `🟢 Alcista (+${emaDiffPct.toFixed(2)}% sobre EMA20): la tendencia corta sube. Prioriza LONGs cuando el precio descanse cerca de la línea dorada (EMA20).`
-                            : (emaDiffPct < -0.12
+                            : emaDiffPct < -0.12
                                 ? `🔴 Bajista (${emaDiffPct.toFixed(2)}% bajo EMA20): la presión cae. Prioriza SHORTs cuando rebote hacia la línea dorada sin poder cruzarla.`
-                                : `🟡 Lateral pegado a EMA20 (${emaDiffPct.toFixed(2)}%): zona de indecisión. Espera que cierre una vela clara arriba o abajo antes de entrar.`);
+                                : `🟡 Lateral pegado a EMA20 (${emaDiffPct.toFixed(2)}%): zona de indecisión. Espera que cierre una vela clara arriba o abajo antes de entrar.`;
                         const rsiHint = rsi14 >= 68
                             ? `🔥 RSI ${rsi14.toFixed(1)} (Sobrecompra): el precio se estiró demasiado arriba. NO abras LONG aquí; vigila si cierra vela roja para posible SHORT.`
-                            : (rsi14 <= 32
+                            : rsi14 <= 32
                                 ? `💎 RSI ${rsi14.toFixed(1)} (Sobreventa): caída agotada. NO abras SHORT aquí; espera vela verde de giro para buscar un LONG.`
-                                : `⚖️ RSI ${rsi14.toFixed(1)} (Zona neutral): hay espacio sano para moverse en dirección de la tendencia sin estar sobreextendido.`);
+                                : `⚖️ RSI ${rsi14.toFixed(1)} (Zona neutral): hay espacio sano para moverse en dirección de la tendencia sin estar sobreextendido.`;
                         const cvdHint = cvdPct >= 56
                             ? `💪 Compradores dominan (${cvdPct.toFixed(0)}%): entra dinero real comprando al mercado (respalda entradas LONG).`
-                            : (cvdPct <= 44
+                            : cvdPct <= 44
                                 ? `📉 Vendedores dominan (${(100 - cvdPct).toFixed(0)}% ventas): presión vendedora activa (respalda SHORT o esperar para LONG).`
-                                : `🤝 Flujo equilibrado (${cvdPct.toFixed(0)}% compras): aún no hay explosión clara de volumen.`);
+                                : `🤝 Flujo equilibrado (${cvdPct.toFixed(0)}% compras): aún no hay explosión clara de volumen.`;
                         let tutorVerdict = "⏳ Esperar confirmación: sin señal limpia todavía.";
                         let verdictTone = "neutral";
-                        if (emaDiffPct > 0.05 && rsi14 >= 38 && rsi14 <= 60 && isGreen && cvdPct >= 54) {
-                            tutorVerdict = "🟢 SEÑAL DE LONG (Pullback alcista): Precio > EMA20 + RSI sano + vela verde con compras reales. Buen punto para practicar LONG con SL corto.";
+                        if (emaDiffPct > 0.05 &&
+                            rsi14 >= 38 &&
+                            rsi14 <= 60 &&
+                            isGreen &&
+                            cvdPct >= 54) {
+                            tutorVerdict =
+                                "🟢 SEÑAL DE LONG (Pullback alcista): Precio > EMA20 + RSI sano + vela verde con compras reales. Buen punto para practicar LONG con SL corto.";
                             verdictTone = "bull";
                         }
-                        else if (emaDiffPct < -0.05 && rsi14 >= 40 && rsi14 <= 62 && !isGreen && cvdPct <= 46) {
-                            tutorVerdict = "🔴 SEÑAL DE SHORT (Rechazo bajista): Precio < EMA20 + RSI sano + vela roja con ventas reales. Buen punto para practicar SHORT con SL corto.";
+                        else if (emaDiffPct < -0.05 &&
+                            rsi14 >= 40 &&
+                            rsi14 <= 62 &&
+                            !isGreen &&
+                            cvdPct <= 46) {
+                            tutorVerdict =
+                                "🔴 SEÑAL DE SHORT (Rechazo bajista): Precio < EMA20 + RSI sano + vela roja con ventas reales. Buen punto para practicar SHORT con SL corto.";
                             verdictTone = "bear";
                         }
                         else if (rsi14 >= 70 && !isGreen) {
-                            tutorVerdict = "⚠️ POSIBLE SHORT CONTRA-TENDENCIA: Sobrecompra extrema + vela roja de rechazo. Solo con SL muy pegado arriba del pico.";
+                            tutorVerdict =
+                                "⚠️ POSIBLE SHORT CONTRA-TENDENCIA: Sobrecompra extrema + vela roja de rechazo. Solo con SL muy pegado arriba del pico.";
                             verdictTone = "bear";
                         }
                         else if (rsi14 <= 30 && isGreen) {
-                            tutorVerdict = "💎 POSIBLE LONG DE REBOTE: Sobreventa extrema + primera vela verde. Entra con SL debajo del mínimo de la vela.";
+                            tutorVerdict =
+                                "💎 POSIBLE LONG DE REBOTE: Sobreventa extrema + primera vela verde. Entra con SL debajo del mínimo de la vela.";
                             verdictTone = "bull";
                         }
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
                         res.end(JSON.stringify({
                             symbol: sym,
                             interval,
@@ -2970,7 +3280,7 @@ export class DashboardServer {
                             cvdPct: Number(cvdPct.toFixed(1)),
                             emaDiffPct: Number(emaDiffPct.toFixed(2)),
                             candles,
-                            hints: { emaHint, rsiHint, cvdHint, tutorVerdict, verdictTone }
+                            hints: { emaHint, rsiHint, cvdHint, tutorVerdict, verdictTone },
                         }));
                     }
                     catch (e) {
@@ -2984,7 +3294,14 @@ export class DashboardServer {
                 req.method === "GET") {
                 (async () => {
                     try {
-                        const watchSyms = ["BTCUSDT", "SOLUSDT", "ETHUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT"];
+                        const watchSyms = [
+                            "BTCUSDT",
+                            "SOLUSDT",
+                            "ETHUSDT",
+                            "XRPUSDT",
+                            "BNBUSDT",
+                            "DOGEUSDT",
+                        ];
                         const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
                         const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
                         let openPositions = [];
@@ -2994,14 +3311,26 @@ export class DashboardServer {
                             }
                             catch { }
                         }
-                        let st = { isSimulated: true, virtualBalanceUsdt: 10, startingBalanceUsdt: 10, defaultMarginPerTrade: 2.5, defaultLeverage: 5, stopLossPct: 0.5, trailingTriggerPct: 1.0 };
+                        let st = {
+                            isSimulated: true,
+                            virtualBalanceUsdt: 10,
+                            startingBalanceUsdt: 10,
+                            defaultMarginPerTrade: 2.5,
+                            defaultLeverage: 5,
+                            stopLossPct: 0.5,
+                            trailingTriggerPct: 1.0,
+                        };
                         if (fs.existsSync(futStateF)) {
                             try {
-                                st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                                st = {
+                                    ...st,
+                                    ...JSON.parse(fs.readFileSync(futStateF, "utf-8")),
+                                };
                             }
                             catch { }
                         }
-                        if ((st.virtualBalanceUsdt || 0) < 1 && openPositions.length === 0) {
+                        if ((st.virtualBalanceUsdt || 0) < 1 &&
+                            openPositions.length === 0) {
                             st.virtualBalanceUsdt = 10;
                             st.startingBalanceUsdt = 10;
                             st.defaultMarginPerTrade = 2.5;
@@ -3050,7 +3379,7 @@ export class DashboardServer {
                                 cvd,
                                 isGreen: cur >= lastOpen,
                                 upperWickRatio,
-                                lowerWickRatio
+                                lowerWickRatio,
                             };
                         };
                         const fetchKlines = async (sym, tf) => {
@@ -3073,20 +3402,34 @@ export class DashboardServer {
                         for (let idx = 0; idx < openPositions.length; idx++) {
                             const pos = openPositions[idx];
                             const k5 = await fetchKlines(pos.symbol, "5m");
-                            const m5 = k5.length > 0 ? calcMetrics(k5) : { cur: this.prices[pos.symbol] || pos.entryPrice, rsi: 50, cvd: 50, isGreen: true, upperWickRatio: 0, lowerWickRatio: 0 };
+                            const m5 = k5.length > 0
+                                ? calcMetrics(k5)
+                                : {
+                                    cur: this.prices[pos.symbol] || pos.entryPrice,
+                                    rsi: 50,
+                                    cvd: 50,
+                                    isGreen: true,
+                                    upperWickRatio: 0,
+                                    lowerWickRatio: 0,
+                                };
                             const curP = m5.cur > 0 ? m5.cur : pos.entryPrice;
                             const pctMove = pos.side === "LONG"
                                 ? (curP - pos.entryPrice) / pos.entryPrice
                                 : (pos.entryPrice - curP) / pos.entryPrice;
                             const priceMovePct = pctMove * 100;
                             const gross = pos.notionalUsdt * pctMove;
-                            const openFee = pos.openFeeUsdt !== undefined ? pos.openFeeUsdt : pos.notionalUsdt * 0.0005;
+                            const openFee = pos.openFeeUsdt !== undefined
+                                ? pos.openFeeUsdt
+                                : pos.notionalUsdt * 0.0005;
                             const exitFee = pos.notionalUsdt * 0.0005;
                             const net = gross - openFee - exitFee;
                             const roe = pos.marginUsdt > 0 ? (net / pos.marginUsdt) * 100 : 0;
                             const openMin = Math.max(0, Math.round((Date.now() - pos.openTime) / 60000));
                             // Protección Stop-Loss automática en TODAS las posiciones abiertas (aunque mires otro gráfico)
-                            const hitSlGlobal = pos.stopLossPrice > 0 && (pos.side === "LONG" ? curP <= pos.stopLossPrice : curP >= pos.stopLossPrice);
+                            const hitSlGlobal = pos.stopLossPrice > 0 &&
+                                (pos.side === "LONG"
+                                    ? curP <= pos.stopLossPrice
+                                    : curP >= pos.stopLossPrice);
                             if (hitSlGlobal || roe <= -90) {
                                 const closedT = {
                                     id: pos.id,
@@ -3104,9 +3447,12 @@ export class DashboardServer {
                                     grossPnlUsdt: Number(gross.toFixed(4)),
                                     feesUsdt: Number((openFee + exitFee).toFixed(4)),
                                     netPnlUsdt: Number(net.toFixed(4)),
-                                    roePct: Number(roe.toFixed(2))
+                                    roePct: Number(roe.toFixed(2)),
                                 };
-                                slClosedNow.push({ trade: closedT, creditBack: pos.marginUsdt + gross - exitFee });
+                                slClosedNow.push({
+                                    trade: closedT,
+                                    creditBack: pos.marginUsdt + gross - exitFee,
+                                });
                                 continue;
                             }
                             keptOpenPositions.push(pos);
@@ -3116,13 +3462,21 @@ export class DashboardServer {
                                 priceMovePct: Number(priceMovePct.toFixed(2)),
                                 floatingPnlUsdt: Number(net.toFixed(4)),
                                 floatingRoePct: Number(roe.toFixed(2)),
-                                openMin
+                                openMin,
                             });
                             if (idx === 0) {
                                 let shouldExitNow = false;
                                 let tone = "hold";
                                 let message = `Mantener ${pos.side}: movimiento ${priceMovePct >= 0 ? "+" : ""}${priceMovePct.toFixed(2)}% | ROE ${roe >= 0 ? "+" : ""}${roe.toFixed(2)}% | RSI 5m ${m5.rsi.toFixed(1)}.`;
-                                if (priceMovePct >= 0.45 && ((pos.side === "LONG" && (m5.rsi >= 67 || m5.upperWickRatio >= 0.38 || m5.cvd <= 44)) || (pos.side === "SHORT" && (m5.rsi <= 33 || m5.lowerWickRatio >= 0.38 || m5.cvd >= 56)))) {
+                                if (priceMovePct >= 0.45 &&
+                                    ((pos.side === "LONG" &&
+                                        (m5.rsi >= 67 ||
+                                            m5.upperWickRatio >= 0.38 ||
+                                            m5.cvd <= 44)) ||
+                                        (pos.side === "SHORT" &&
+                                            (m5.rsi <= 33 ||
+                                                m5.lowerWickRatio >= 0.38 ||
+                                                m5.cvd >= 56)))) {
                                     shouldExitNow = true;
                                     tone = "take_profit";
                                     message = `💰 ¡MOMENTO DE COBRAR! Llevas +${priceMovePct.toFixed(2)}% (+$${net.toFixed(3)} USDT / +${roe.toFixed(1)}% ROE) y aparece agotamiento (RSI ${m5.rsi.toFixed(1)}). Recomendado SALIR YA.`;
@@ -3137,7 +3491,9 @@ export class DashboardServer {
                                     tone = "warning";
                                     message = `⏱️ Lleva ${openMin} min lateral sin despegar (${priceMovePct >= 0 ? "+" : ""}${priceMovePct.toFixed(2)}%). En scalping puedes salir ahora y buscar otro par.`;
                                 }
-                                else if (priceMovePct <= -0.35 && ((pos.side === "LONG" && m5.cvd <= 40 && !m5.isGreen) || (pos.side === "SHORT" && m5.cvd >= 60 && m5.isGreen))) {
+                                else if (priceMovePct <= -0.35 &&
+                                    ((pos.side === "LONG" && m5.cvd <= 40 && !m5.isGreen) ||
+                                        (pos.side === "SHORT" && m5.cvd >= 60 && m5.isGreen))) {
                                     tone = "warning";
                                     message = `⚠️ Presión en contra (${priceMovePct.toFixed(2)}%, CVD ${m5.cvd.toFixed(0)}%). Puedes esperar tu Stop-Loss automático o salir voluntariamente ahora.`;
                                 }
@@ -3152,7 +3508,7 @@ export class DashboardServer {
                                     openMin,
                                     shouldExitNow,
                                     tone,
-                                    message
+                                    message,
                                 };
                             }
                         }
@@ -3176,25 +3532,38 @@ export class DashboardServer {
                             fs.writeFileSync(futTradesF, JSON.stringify(trArr, null, 2), "utf-8");
                             for (const item of slClosedNow) {
                                 const tr = item.trade;
-                                this.notifier.send(`🛑 <b>STOP-LOSS AUTOMÁTICO (SCALPING SIM)</b>\n\n` +
+                                this.notifier
+                                    .send(`🛑 <b>STOP-LOSS AUTOMÁTICO (SCALPING SIM)</b>\n\n` +
                                     `• Moneda: <b>${tr.symbol}</b> (${tr.side} ${tr.leverage}x)\n` +
                                     `• Entrada: <code>$${Number(tr.entryPrice).toFixed(4)}</code> → Salida: <code>$${Number(tr.exitPrice).toFixed(4)}</code>\n` +
                                     `• 💸 Resultado neto: <b>${tr.netPnlUsdt >= 0 ? "+" : ""}${Number(tr.netPnlUsdt).toFixed(3)} USDT (${tr.roePct >= 0 ? "+" : ""}${Number(tr.roePct).toFixed(1)}% ROE)</b>\n` +
-                                    `• 💼 Saldo libre simulado: <b>$${Number(st.virtualBalanceUsdt).toFixed(3)} USDT</b>`).catch(() => { });
+                                    `• 💼 Saldo libre simulado: <b>$${Number(st.virtualBalanceUsdt).toFixed(3)} USDT</b>`)
+                                    .catch(() => { });
                             }
                         }
                         // 1.5 Detectar Top 6 monedas más volátiles y líquidas en Binance Futures (caché 20s)
                         let hotCoins = this.cachedHotFuturesCoins.list || [];
-                        if (Date.now() - this.cachedHotFuturesCoins.ts > 20000 || hotCoins.length === 0) {
+                        if (Date.now() - this.cachedHotFuturesCoins.ts > 20000 ||
+                            hotCoins.length === 0) {
                             try {
                                 const rAll = await fetch("https://fapi.binance.com/fapi/v1/ticker/24hr");
                                 const allTickers = await rAll.json();
                                 if (Array.isArray(allTickers)) {
-                                    const excluded = new Set(["USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "BUSDUSDT", "BTCDOMUSDT", "DEFIUSDT"]);
+                                    const excluded = new Set([
+                                        "USDCUSDT",
+                                        "FDUSDUSDT",
+                                        "TUSDUSDT",
+                                        "USDPUSDT",
+                                        "BUSDUSDT",
+                                        "BTCDOMUSDT",
+                                        "DEFIUSDT",
+                                    ]);
                                     hotCoins = allTickers
                                         .filter((t) => {
                                         const sym = String(t.symbol || "");
-                                        if (!sym.endsWith("USDT") || sym.includes("_") || excluded.has(sym))
+                                        if (!sym.endsWith("USDT") ||
+                                            sym.includes("_") ||
+                                            excluded.has(sym))
                                             return false;
                                         const vol = parseFloat(t.quoteVolume || "0");
                                         const hi = parseFloat(t.highPrice || "0");
@@ -3215,18 +3584,24 @@ export class DashboardServer {
                                             chg24h: Number(chg24h.toFixed(1)),
                                             range24hPct: Number(range24hPct.toFixed(1)),
                                             volumeM: Math.round(volumeM),
-                                            score
+                                            score,
                                         };
                                     })
                                         .sort((a, b) => b.score - a.score)
                                         .slice(0, 6);
-                                    this.cachedHotFuturesCoins = { ts: Date.now(), list: hotCoins };
+                                    this.cachedHotFuturesCoins = {
+                                        ts: Date.now(),
+                                        list: hotCoins,
+                                    };
                                 }
                             }
                             catch { }
                         }
                         // 2. Escanear pares base + Top 6 calientes del día (12 mercados) buscando la mejor oportunidad alineada (15m + 5m)
-                        const scanSet = Array.from(new Set([...watchSyms, ...hotCoins.slice(0, 6).map((c) => c.symbol)]));
+                        const scanSet = Array.from(new Set([
+                            ...watchSyms,
+                            ...hotCoins.slice(0, 6).map((c) => c.symbol),
+                        ]));
                         const openSet = new Set(openPositions.map((p) => p.symbol));
                         const inverseMode = !!st.autoEntryInverse;
                         const signals = [];
@@ -3234,7 +3609,10 @@ export class DashboardServer {
                             if (openSet.has(sym))
                                 continue;
                             try {
-                                const [k15, k5] = await Promise.all([fetchKlines(sym, "15m"), fetchKlines(sym, "5m")]);
+                                const [k15, k5] = await Promise.all([
+                                    fetchKlines(sym, "15m"),
+                                    fetchKlines(sym, "5m"),
+                                ]);
                                 if (k15.length < 20 || k5.length < 20)
                                     continue;
                                 const m15 = calcMetrics(k15);
@@ -3253,7 +3631,9 @@ export class DashboardServer {
                                     // Premiar entradas cerca de EMA20 con flujo real (NO monedas ya disparadas +4%)
                                     const pullbackBonus = Math.max(0, 10 - Math.abs(m5.emaDiffPct) * 20);
                                     const score = pullbackBonus + (m5.cvd - 50) * 1.8 + (58 - m5.rsi) * 0.5;
-                                    const execSide = inverseMode ? "SHORT" : "LONG";
+                                    const execSide = inverseMode
+                                        ? "SHORT"
+                                        : "LONG";
                                     signals.push({
                                         symbol: sym,
                                         side: execSide,
@@ -3267,7 +3647,7 @@ export class DashboardServer {
                                         suggestedMargin: Math.min(st.virtualBalanceUsdt || 2.5, st.defaultMarginPerTrade || 2.5),
                                         suggestedLeverage: st.defaultLeverage || 5,
                                         suggestedSlPct: 1.5,
-                                        suggestedTpPct: 2.0
+                                        suggestedTpPct: 2.0,
                                     });
                                 }
                                 // SHORT limpio (sin vender pisos sobreextendidos):
@@ -3283,7 +3663,9 @@ export class DashboardServer {
                                     m5.cvd <= 46) {
                                     const pullbackBonus = Math.max(0, 10 - Math.abs(m5.emaDiffPct) * 20);
                                     const score = pullbackBonus + (50 - m5.cvd) * 1.8 + (m5.rsi - 42) * 0.5;
-                                    const execSide = inverseMode ? "LONG" : "SHORT";
+                                    const execSide = inverseMode
+                                        ? "LONG"
+                                        : "SHORT";
                                     signals.push({
                                         symbol: sym,
                                         side: execSide,
@@ -3297,7 +3679,7 @@ export class DashboardServer {
                                         suggestedMargin: Math.min(st.virtualBalanceUsdt || 2.5, st.defaultMarginPerTrade || 2.5),
                                         suggestedLeverage: st.defaultLeverage || 5,
                                         suggestedSlPct: 1.5,
-                                        suggestedTpPct: 2.0
+                                        suggestedTpPct: 2.0,
                                     });
                                 }
                             }
@@ -3309,20 +3691,31 @@ export class DashboardServer {
                         let autoEntered = null;
                         const autoEntryEnabled = !!st.autoEntryManualExit && st.isSimulated !== false;
                         const maxSemiAutoPositions = 2;
-                        if (autoEntryEnabled && bestSignal && openPositions.length < maxSemiAutoPositions && !openSet.has(bestSignal.symbol)) {
+                        if (autoEntryEnabled &&
+                            bestSignal &&
+                            openPositions.length < maxSemiAutoPositions &&
+                            !openSet.has(bestSignal.symbol)) {
                             const nowMs = Date.now();
                             const lastSymTs = this.lastAutoEntryBySymbol[bestSignal.symbol] || 0;
                             const cooldownOk = nowMs - lastSymTs >= 90_000;
                             const marginUsdt = Math.max(1, Math.min(500, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5));
                             const leverage = Math.max(1, Math.min(20, parseInt(String(st.autoEntryLeverage || st.defaultLeverage || 5), 10) || 5));
-                            const slPct = Math.max(0.3, Math.min(5, parseFloat(String(st.autoEntrySlPct || 0.6)) || 0.6));
-                            const tpPct = Math.max(0.5, Math.min(15, parseFloat(String(st.autoEntryTpPct || 1.2)) || 1.2));
+                            const slPct = Math.max(0.4, Math.min(2.0, parseFloat(String(st.autoEntrySlPct || 0.8)) || 0.8));
+                            const rawTpPct = Math.max(0.8, Math.min(15, parseFloat(String(st.autoEntryTpPct || 1.5)) || 1.5));
+                            // Invariante R:R positivo: TP SIEMPRE >= 1.5x del SL (ganancia siempre por encima del SL)
+                            const tpPct = Math.max(rawTpPct, Number((slPct * 1.5).toFixed(2)));
                             const notional = marginUsdt * leverage;
                             const openFee = notional * 0.0005;
-                            if (cooldownOk && (st.virtualBalanceUsdt ?? 0) >= marginUsdt + openFee && bestSignal.curPrice > 0) {
+                            if (cooldownOk &&
+                                (st.virtualBalanceUsdt ?? 0) >= marginUsdt + openFee &&
+                                bestSignal.curPrice > 0) {
                                 const entryP = bestSignal.curPrice;
-                                const stopLossPrice = bestSignal.side === "LONG" ? entryP * (1 - slPct / 100) : entryP * (1 + slPct / 100);
-                                const tpPrice = bestSignal.side === "LONG" ? entryP * (1 + tpPct / 100) : entryP * (1 - tpPct / 100);
+                                const stopLossPrice = bestSignal.side === "LONG"
+                                    ? entryP * (1 - slPct / 100)
+                                    : entryP * (1 + slPct / 100);
+                                const tpPrice = bestSignal.side === "LONG"
+                                    ? entryP * (1 + tpPct / 100)
+                                    : entryP * (1 - tpPct / 100);
                                 const newPos = {
                                     id: `sim_auto_${bestSignal.symbol}_${nowMs}`,
                                     symbol: bestSignal.symbol,
@@ -3346,11 +3739,13 @@ export class DashboardServer {
                                     manualExitOnly: true,
                                     rationale: inverseMode
                                         ? `🔄 Auto-Inverso (${leverage}x | Fade ${bestSignal.originalSide}→${bestSignal.side} | Salida Manual)`
-                                        : `🤖 Auto-Entrada (${leverage}x | Salida Manual | SL -${slPct}%)`
+                                        : `🤖 Auto-Entrada (${leverage}x | Salida Manual | SL -${slPct}%)`,
                                 };
                                 openPositions.push(newPos);
                                 st.isSimulated = true;
-                                st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 10) - marginUsdt - openFee).toFixed(4));
+                                st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 10) -
+                                    marginUsdt -
+                                    openFee).toFixed(4));
                                 fs.writeFileSync(futPosF, JSON.stringify(openPositions, null, 2), "utf-8");
                                 fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
                                 this.lastAutoEntryBySymbol[bestSignal.symbol] = nowMs;
@@ -3359,7 +3754,7 @@ export class DashboardServer {
                                     curPrice: entryP,
                                     priceMovePct: 0,
                                     floatingPnlUsdt: Number((-openFee * 2).toFixed(4)),
-                                    floatingRoePct: Number((((-openFee * 2) / marginUsdt) * 100).toFixed(2))
+                                    floatingRoePct: Number((((-openFee * 2) / marginUsdt) * 100).toFixed(2)),
                                 });
                                 autoEntered = {
                                     id: newPos.id,
@@ -3368,19 +3763,23 @@ export class DashboardServer {
                                     entryPrice: entryP,
                                     leverage,
                                     marginUsdt,
-                                    reason: bestSignal.reason
+                                    reason: bestSignal.reason,
                                 };
                                 const sideEmoji = newPos.side === "LONG" ? "🟢" : "🔴";
-                                this.notifier.send(`🤖 ⚡ <b>NUEVA AUTO-ENTRADA SCALPING (SIMULADOR)</b>\n\n` +
+                                this.notifier
+                                    .send(`🤖 ⚡ <b>NUEVA AUTO-ENTRADA SCALPING (SIMULADOR)</b>\n\n` +
                                     `• Moneda: <b>${newPos.symbol}</b> ${sideEmoji} <b>${newPos.side} ${leverage}x</b>\n` +
                                     `• Entrada: <code>$${entryP.toFixed(4)}</code> | Margen: <b>$${marginUsdt.toFixed(2)} USDT</b>\n` +
                                     `• 🛡️ Stop-Loss automático: <code>$${stopLossPrice.toFixed(4)}</code> (-${slPct}%)\n` +
                                     `• 🎯 Referencia TP (salida manual): <code>$${tpPrice.toFixed(4)}</code> (+${tpPct}%)\n` +
                                     `• 📊 Motivo: ${bestSignal.reason}\n\n` +
-                                    `👉 Abre el dashboard para vigilar y cobrar cuando quieras.`).catch(() => { });
+                                    `👉 Abre el dashboard para vigilar y cobrar cuando quieras.`)
+                                    .catch(() => { });
                             }
                         }
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
                         res.end(JSON.stringify({
                             scannedCount: scanSet.length,
                             virtualBalanceUsdt: st.virtualBalanceUsdt ?? 10,
@@ -3391,7 +3790,7 @@ export class DashboardServer {
                             openPositions: liveOpenPositions,
                             hotCoins,
                             signal: autoEntered ? null : bestSignal,
-                            exitAdvice
+                            exitAdvice,
                         }));
                     }
                     catch (e) {
@@ -3408,7 +3807,9 @@ export class DashboardServer {
                 req.on("end", async () => {
                     try {
                         const data = JSON.parse(body || "{}");
-                        const sym = String(data.symbol || "BTCUSDT").trim().toUpperCase();
+                        const sym = String(data.symbol || "BTCUSDT")
+                            .trim()
+                            .toUpperCase();
                         const side = data.side === "SHORT" ? "SHORT" : "LONG";
                         const marginUsdt = Math.max(1, Math.min(500, parseFloat(data.marginUsdt || "2.5") || 2.5));
                         const leverage = Math.max(1, Math.min(20, parseInt(data.leverage || "5", 10) || 5));
@@ -3416,10 +3817,25 @@ export class DashboardServer {
                         const tpPct = Math.max(0.3, Math.min(25, parseFloat(data.tpPct || "1.0") || 1.0));
                         const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
                         const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
-                        let st = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10, maxActivePositions: 3, defaultMarginPerTrade: marginUsdt, defaultLeverage: leverage, stopLossPct: slPct, trailingTriggerPct: tpPct, trailingCallbackPct: 0.25, lastScanTime: Date.now() };
+                        let st = {
+                            isSimulated: true,
+                            enabled: false,
+                            virtualBalanceUsdt: 10,
+                            startingBalanceUsdt: 10,
+                            maxActivePositions: 3,
+                            defaultMarginPerTrade: marginUsdt,
+                            defaultLeverage: leverage,
+                            stopLossPct: slPct,
+                            trailingTriggerPct: tpPct,
+                            trailingCallbackPct: 0.25,
+                            lastScanTime: Date.now(),
+                        };
                         if (fs.existsSync(futStateF)) {
                             try {
-                                st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                                st = {
+                                    ...st,
+                                    ...JSON.parse(fs.readFileSync(futStateF, "utf-8")),
+                                };
                             }
                             catch { }
                         }
@@ -3430,7 +3846,8 @@ export class DashboardServer {
                             }
                             catch { }
                         }
-                        if ((st.virtualBalanceUsdt || 0) < marginUsdt && posArr.length === 0) {
+                        if ((st.virtualBalanceUsdt || 0) < marginUsdt &&
+                            posArr.length === 0) {
                             st.virtualBalanceUsdt = 10;
                             st.startingBalanceUsdt = 10;
                             st.defaultMarginPerTrade = 2.5;
@@ -3438,7 +3855,10 @@ export class DashboardServer {
                         }
                         if ((st.virtualBalanceUsdt || 0) < marginUsdt) {
                             res.writeHead(400, { "Content-Type": "application/json" });
-                            res.end(JSON.stringify({ success: false, error: `Saldo virtual insuficiente ($${(st.virtualBalanceUsdt || 0).toFixed(2)} USDT). Usa el botón Reiniciar a $10 USDT.` }));
+                            res.end(JSON.stringify({
+                                success: false,
+                                error: `Saldo virtual insuficiente ($${(st.virtualBalanceUsdt || 0).toFixed(2)} USDT). Usa el botón Reiniciar a $10 USDT.`,
+                            }));
                             return;
                         }
                         let curPrice = this.prices[sym] || 0;
@@ -3451,8 +3871,12 @@ export class DashboardServer {
                             throw new Error("No se pudo obtener precio en vivo.");
                         const notional = marginUsdt * leverage;
                         const openFee = notional * 0.0005;
-                        const stopLossPrice = side === "LONG" ? curPrice * (1 - slPct / 100) : curPrice * (1 + slPct / 100);
-                        const tpPrice = side === "LONG" ? curPrice * (1 + tpPct / 100) : curPrice * (1 - tpPct / 100);
+                        const stopLossPrice = side === "LONG"
+                            ? curPrice * (1 - slPct / 100)
+                            : curPrice * (1 + slPct / 100);
+                        const tpPrice = side === "LONG"
+                            ? curPrice * (1 + tpPct / 100)
+                            : curPrice * (1 - tpPct / 100);
                         const pos = {
                             id: `sim_manual_${sym}_${Date.now()}`,
                             symbol: sym,
@@ -3473,7 +3897,7 @@ export class DashboardServer {
                             trailingStopPrice: null,
                             openTime: Date.now(),
                             status: "OPEN",
-                            rationale: `Scalping Manual (${leverage}x | SL -${slPct}% | TP +${tpPct}%)`
+                            rationale: `Scalping Manual (${leverage}x | SL -${slPct}% | TP +${tpPct}%)`,
                         };
                         posArr.push(pos);
                         st.isSimulated = true;
@@ -3481,13 +3905,21 @@ export class DashboardServer {
                         fs.writeFileSync(futPosF, JSON.stringify(posArr, null, 2), "utf-8");
                         fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
                         const sideEmoji = side === "LONG" ? "🟢" : "🔴";
-                        this.notifier.send(`⚡ <b>SCALPING MANUAL ABIERTO (SIMULADOR)</b>\n\n` +
+                        this.notifier
+                            .send(`⚡ <b>SCALPING MANUAL ABIERTO (SIMULADOR)</b>\n\n` +
                             `• Moneda: <b>${sym}</b> ${sideEmoji} <b>${side} ${leverage}x</b>\n` +
                             `• Entrada: <code>$${curPrice.toFixed(4)}</code> | Margen: <b>$${marginUsdt.toFixed(2)} USDT</b>\n` +
                             `• 🛡️ Stop-Loss: <code>$${stopLossPrice.toFixed(4)}</code> (-${slPct}%)\n` +
-                            `• 🎯 Take Profit: <code>$${tpPrice.toFixed(4)}</code> (+${tpPct}%)`).catch(() => { });
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-                        res.end(JSON.stringify({ success: true, position: pos, virtualBalanceUsdt: st.virtualBalanceUsdt }));
+                            `• 🎯 Take Profit: <code>$${tpPrice.toFixed(4)}</code> (+${tpPct}%)`)
+                            .catch(() => { });
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
+                        res.end(JSON.stringify({
+                            success: true,
+                            position: pos,
+                            virtualBalanceUsdt: st.virtualBalanceUsdt,
+                        }));
                     }
                     catch (e) {
                         res.writeHead(400, { "Content-Type": "application/json" });
@@ -3504,7 +3936,9 @@ export class DashboardServer {
                     try {
                         const data = JSON.parse(body || "{}");
                         const posId = String(data.id || "").trim();
-                        const posSym = String(data.symbol || "").trim().toUpperCase();
+                        const posSym = String(data.symbol || "")
+                            .trim()
+                            .toUpperCase();
                         const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
                         const futPosF = path.resolve(process.cwd(), ".futures-sim-positions.json");
                         const futTradesF = path.resolve(process.cwd(), ".futures-sim-trades.json");
@@ -3519,7 +3953,10 @@ export class DashboardServer {
                             (posSym && p.symbol === posSym));
                         if (idx === -1) {
                             res.writeHead(404, { "Content-Type": "application/json" });
-                            res.end(JSON.stringify({ success: false, error: "Posición no encontrada." }));
+                            res.end(JSON.stringify({
+                                success: false,
+                                error: "Posición no encontrada.",
+                            }));
                             return;
                         }
                         const pos = posArr[idx];
@@ -3527,7 +3964,7 @@ export class DashboardServer {
                         let curPrice = this.prices[pos.symbol] || clientLivePrice || 0;
                         try {
                             const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/price?symbol=${pos.symbol}`, {
-                                signal: AbortSignal.timeout(3500)
+                                signal: AbortSignal.timeout(3500),
                             });
                             const d = await r.json();
                             if (parseFloat(d.price || "0") > 0)
@@ -3540,7 +3977,9 @@ export class DashboardServer {
                             ? (curPrice - pos.entryPrice) / pos.entryPrice
                             : (pos.entryPrice - curPrice) / pos.entryPrice;
                         const grossPnl = pos.notionalUsdt * pctMove;
-                        const openFee = pos.openFeeUsdt !== undefined ? pos.openFeeUsdt : pos.notionalUsdt * 0.0005;
+                        const openFee = pos.openFeeUsdt !== undefined
+                            ? pos.openFeeUsdt
+                            : pos.notionalUsdt * 0.0005;
                         const exitFee = pos.notionalUsdt * 0.0005;
                         const netPnl = grossPnl - openFee - exitFee;
                         const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
@@ -3560,20 +3999,31 @@ export class DashboardServer {
                             grossPnlUsdt: Number(grossPnl.toFixed(4)),
                             feesUsdt: Number((openFee + exitFee).toFixed(4)),
                             netPnlUsdt: Number(netPnl.toFixed(4)),
-                            roePct: Number(roePct.toFixed(2))
+                            roePct: Number(roePct.toFixed(2)),
                         };
                         posArr.splice(idx, 1);
                         fs.writeFileSync(futPosF, JSON.stringify(posArr, null, 2), "utf-8");
-                        let st = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10 };
+                        let st = {
+                            isSimulated: true,
+                            enabled: false,
+                            virtualBalanceUsdt: 10,
+                            startingBalanceUsdt: 10,
+                        };
                         if (fs.existsSync(futStateF)) {
                             try {
-                                st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                                st = {
+                                    ...st,
+                                    ...JSON.parse(fs.readFileSync(futStateF, "utf-8")),
+                                };
                             }
                             catch { }
                         }
                         // openFee ya fue descontado al abrir; al cerrar devolvemos margen + grossPnl - exitFee
                         // así (Balance Final - Balance Antes de Abrir) === netPnl exactamente
-                        st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 0) + pos.marginUsdt + grossPnl - exitFee).toFixed(4));
+                        st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 0) +
+                            pos.marginUsdt +
+                            grossPnl -
+                            exitFee).toFixed(4));
                         fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
                         let tr = [];
                         if (fs.existsSync(futTradesF)) {
@@ -3586,13 +4036,15 @@ export class DashboardServer {
                         fs.writeFileSync(futTradesF, JSON.stringify(tr, null, 2), "utf-8");
                         const remainingLocked = posArr.reduce((acc, p) => acc + (p.marginUsdt || 0), 0);
                         const totalEquityUsdt = Number((st.virtualBalanceUsdt + remainingLocked).toFixed(4));
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
                         res.end(JSON.stringify({
                             success: true,
                             closedTrade,
                             virtualBalanceUsdt: st.virtualBalanceUsdt,
                             totalEquityUsdt,
-                            openPositions: posArr
+                            openPositions: posArr,
                         }));
                     }
                     catch (e) {
@@ -3610,10 +4062,25 @@ export class DashboardServer {
                     try {
                         const data = JSON.parse(body || "{}");
                         const futStateF = path.resolve(process.cwd(), ".futures-sim-state.json");
-                        let st = { isSimulated: true, enabled: false, virtualBalanceUsdt: 10, startingBalanceUsdt: 10, maxActivePositions: 3, defaultMarginPerTrade: 2.5, defaultLeverage: 5, stopLossPct: 0.6, trailingTriggerPct: 1.2, trailingCallbackPct: 0.25, lastScanTime: Date.now() };
+                        let st = {
+                            isSimulated: true,
+                            enabled: false,
+                            virtualBalanceUsdt: 10,
+                            startingBalanceUsdt: 10,
+                            maxActivePositions: 3,
+                            defaultMarginPerTrade: 2.5,
+                            defaultLeverage: 5,
+                            stopLossPct: 0.6,
+                            trailingTriggerPct: 1.2,
+                            trailingCallbackPct: 0.25,
+                            lastScanTime: Date.now(),
+                        };
                         if (fs.existsSync(futStateF)) {
                             try {
-                                st = { ...st, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                                st = {
+                                    ...st,
+                                    ...JSON.parse(fs.readFileSync(futStateF, "utf-8")),
+                                };
                             }
                             catch { }
                         }
@@ -3636,8 +4103,15 @@ export class DashboardServer {
                         if (data.tpPct)
                             st.autoEntryTpPct = Math.max(0.5, Math.min(15, parseFloat(data.tpPct) || 2.0));
                         fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-                        res.end(JSON.stringify({ success: true, autoEntryManualExit: !!st.autoEntryManualExit, autoEntryInverse: !!st.autoEntryInverse, state: st }));
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
+                        res.end(JSON.stringify({
+                            success: true,
+                            autoEntryManualExit: !!st.autoEntryManualExit,
+                            autoEntryInverse: !!st.autoEntryInverse,
+                            state: st,
+                        }));
                     }
                     catch (e) {
                         res.writeHead(400, { "Content-Type": "application/json" });
@@ -3676,12 +4150,14 @@ export class DashboardServer {
                         stopLossPct: 0.6,
                         trailingTriggerPct: 1.2,
                         trailingCallbackPct: 0.25,
-                        lastScanTime: Date.now()
+                        lastScanTime: Date.now(),
                     };
                     fs.writeFileSync(futStateF, JSON.stringify(cleanState, null, 2), "utf-8");
                     fs.writeFileSync(futPosF, "[]", "utf-8");
                     fs.writeFileSync(futTradesF, "[]", "utf-8");
-                    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                    res.writeHead(200, {
+                        "Content-Type": "application/json; charset=utf-8",
+                    });
                     res.end(JSON.stringify({ success: true, state: cleanState }));
                 }
                 catch (e) {
@@ -3701,7 +4177,12 @@ export class DashboardServer {
                         if (!controls.strategies)
                             controls.strategies = {};
                         if (!controls.allocations)
-                            controls.allocations = { trailing_rebound: 50, smart_dca: 30, micro_grid: 0, cazador_weekend: 20 };
+                            controls.allocations = {
+                                trailing_rebound: 50,
+                                smart_dca: 30,
+                                micro_grid: 0,
+                                cazador_weekend: 20,
+                            };
                         if (!controls.baseAllocations)
                             controls.baseAllocations = { ...controls.allocations };
                         if (data.strategy) {
@@ -3714,15 +4195,18 @@ export class DashboardServer {
                                         const needed = 25 - (controls.allocations.smart_dca || 0);
                                         controls.allocations.trailing_rebound = Math.max(10, (controls.allocations.trailing_rebound || 50) - needed);
                                         controls.allocations.smart_dca = 25;
-                                        controls.baseAllocations.trailing_rebound = controls.allocations.trailing_rebound;
+                                        controls.baseAllocations.trailing_rebound =
+                                            controls.allocations.trailing_rebound;
                                         controls.baseAllocations.smart_dca = 25;
                                     }
                                 }
                                 else {
                                     const freed = controls.allocations.smart_dca || 0;
-                                    controls.allocations.trailing_rebound = (controls.allocations.trailing_rebound || 50) + freed;
+                                    controls.allocations.trailing_rebound =
+                                        (controls.allocations.trailing_rebound || 50) + freed;
                                     controls.allocations.smart_dca = 0;
-                                    controls.baseAllocations.trailing_rebound = controls.allocations.trailing_rebound;
+                                    controls.baseAllocations.trailing_rebound =
+                                        controls.allocations.trailing_rebound;
                                     controls.baseAllocations.smart_dca = 0;
                                 }
                             }
@@ -3732,15 +4216,18 @@ export class DashboardServer {
                                         const needed = 15 - (controls.allocations.micro_grid || 0);
                                         controls.allocations.trailing_rebound = Math.max(10, (controls.allocations.trailing_rebound || 50) - needed);
                                         controls.allocations.micro_grid = 15;
-                                        controls.baseAllocations.trailing_rebound = controls.allocations.trailing_rebound;
+                                        controls.baseAllocations.trailing_rebound =
+                                            controls.allocations.trailing_rebound;
                                         controls.baseAllocations.micro_grid = 15;
                                     }
                                 }
                                 else {
                                     const freed = controls.allocations.micro_grid || 0;
-                                    controls.allocations.trailing_rebound = (controls.allocations.trailing_rebound || 50) + freed;
+                                    controls.allocations.trailing_rebound =
+                                        (controls.allocations.trailing_rebound || 50) + freed;
                                     controls.allocations.micro_grid = 0;
-                                    controls.baseAllocations.trailing_rebound = controls.allocations.trailing_rebound;
+                                    controls.baseAllocations.trailing_rebound =
+                                        controls.allocations.trailing_rebound;
                                     controls.baseAllocations.micro_grid = 0;
                                 }
                             }
@@ -3750,15 +4237,18 @@ export class DashboardServer {
                                         const needed = 15 - (controls.allocations.cazador_weekend || 0);
                                         controls.allocations.trailing_rebound = Math.max(10, (controls.allocations.trailing_rebound || 50) - needed);
                                         controls.allocations.cazador_weekend = 15;
-                                        controls.baseAllocations.trailing_rebound = controls.allocations.trailing_rebound;
+                                        controls.baseAllocations.trailing_rebound =
+                                            controls.allocations.trailing_rebound;
                                         controls.baseAllocations.cazador_weekend = 15;
                                     }
                                 }
                                 else {
                                     const freed = controls.allocations.cazador_weekend || 0;
-                                    controls.allocations.trailing_rebound = (controls.allocations.trailing_rebound || 50) + freed;
+                                    controls.allocations.trailing_rebound =
+                                        (controls.allocations.trailing_rebound || 50) + freed;
                                     controls.allocations.cazador_weekend = 0;
-                                    controls.baseAllocations.trailing_rebound = controls.allocations.trailing_rebound;
+                                    controls.baseAllocations.trailing_rebound =
+                                        controls.allocations.trailing_rebound;
                                     controls.baseAllocations.cazador_weekend = 0;
                                 }
                             }
@@ -3804,8 +4294,15 @@ export class DashboardServer {
                     try {
                         const data = JSON.parse(body || "{}");
                         const actionFile = path.resolve(process.cwd(), ".opportunity-action.json");
-                        fs.writeFileSync(actionFile, JSON.stringify({ action: "lock_floor", symbol: data.symbol, pct: data.pct, time: Date.now() }, null, 2), "utf-8");
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        fs.writeFileSync(actionFile, JSON.stringify({
+                            action: "lock_floor",
+                            symbol: data.symbol,
+                            pct: data.pct,
+                            time: Date.now(),
+                        }, null, 2), "utf-8");
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
                         res.end(JSON.stringify({ success: true }));
                     }
                     catch (e) {
@@ -3819,7 +4316,9 @@ export class DashboardServer {
                 try {
                     const freeUsdt = this.usdtFree ?? 0;
                     const split = this.getWalletSplit(freeUsdt);
-                    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                    res.writeHead(200, {
+                        "Content-Type": "application/json; charset=utf-8",
+                    });
                     res.end(JSON.stringify(split));
                 }
                 catch (e) {
@@ -3828,7 +4327,8 @@ export class DashboardServer {
                 }
                 return;
             }
-            if (parsedUrl.pathname === "/api/wallet-split/transfer" && req.method === "POST") {
+            if (parsedUrl.pathname === "/api/wallet-split/transfer" &&
+                req.method === "POST") {
                 let body = "";
                 req.on("data", (chunk) => (body += chunk));
                 req.on("end", () => {
@@ -3849,7 +4349,9 @@ export class DashboardServer {
                         }
                         this.saveWalletSplit(newManual, freeUsdt);
                         const updated = this.getWalletSplit(freeUsdt);
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
                         res.end(JSON.stringify({ success: true, walletSplit: updated }));
                     }
                     catch (e) {
@@ -3869,7 +4371,9 @@ export class DashboardServer {
                         const amount = parseFloat(data.usdtAmount);
                         if (!sym || isNaN(amount) || amount < 10) {
                             res.writeHead(400, { "Content-Type": "application/json" });
-                            res.end(JSON.stringify({ error: "Monto inválido (mínimo 10 USDT) o símbolo requerido." }));
+                            res.end(JSON.stringify({
+                                error: "Monto inválido (mínimo 10 USDT) o símbolo requerido.",
+                            }));
                             return;
                         }
                         this.queuePositionAction({
@@ -3878,10 +4382,15 @@ export class DashboardServer {
                             usdtAmount: amount,
                             triggerGainPct: data.triggerGainPct || 0.8,
                             callbackPct: data.callbackPct || 0.25,
-                            time: Date.now()
+                            time: Date.now(),
                         });
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-                        res.end(JSON.stringify({ success: true, message: "Orden de compra manual enviada al bot." }));
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
+                        res.end(JSON.stringify({
+                            success: true,
+                            message: "Orden de compra manual enviada al bot.",
+                        }));
                     }
                     catch (e) {
                         res.writeHead(400, { "Content-Type": "application/json" });
@@ -3901,10 +4410,15 @@ export class DashboardServer {
                             action: "manual_sell",
                             id: data.id,
                             allowLoss: data.allowLoss === true,
-                            time: Date.now()
+                            time: Date.now(),
                         });
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-                        res.end(JSON.stringify({ success: true, message: "Orden de venta manual enviada al bot." }));
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
+                        res.end(JSON.stringify({
+                            success: true,
+                            message: "Orden de venta manual enviada al bot.",
+                        }));
                     }
                     catch (e) {
                         res.writeHead(400, { "Content-Type": "application/json" });
@@ -3920,7 +4434,12 @@ export class DashboardServer {
                 req.on("end", () => {
                     try {
                         const data = JSON.parse(body || "{}");
-                        this.queuePositionAction({ action: "lock_profit", id: data.id, targetGainPct: data.targetGainPct, time: Date.now() });
+                        this.queuePositionAction({
+                            action: "lock_profit",
+                            id: data.id,
+                            targetGainPct: data.targetGainPct,
+                            time: Date.now(),
+                        });
                         // Sincronizar de inmediato el archivo local de posiciones para que el frontend lo vea al instante
                         const pFile = path.resolve(process.cwd(), ".trailing-positions.json");
                         if (fs.existsSync(pFile)) {
@@ -3928,7 +4447,9 @@ export class DashboardServer {
                                 const list = JSON.parse(fs.readFileSync(pFile, "utf-8"));
                                 const map = new Map(list);
                                 for (const [k, p] of map.entries()) {
-                                    if (k === data.id || p.lotId === data.id || p.symbol === data.id) {
+                                    if (k === data.id ||
+                                        p.lotId === data.id ||
+                                        p.symbol === data.id) {
                                         p.activated = true;
                                         p.lockedFloorGainPct = data.targetGainPct;
                                         p.customMinGainPct = data.targetGainPct;
@@ -3941,8 +4462,13 @@ export class DashboardServer {
                             }
                             catch (e) { }
                         }
-                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-                        res.end(JSON.stringify({ success: true, message: "Candado de ganancia registrado" }));
+                        res.writeHead(200, {
+                            "Content-Type": "application/json; charset=utf-8",
+                        });
+                        res.end(JSON.stringify({
+                            success: true,
+                            message: "Candado de ganancia registrado",
+                        }));
                     }
                     catch (e) {
                         res.writeHead(400, { "Content-Type": "application/json" });
@@ -3990,8 +4516,8 @@ export class DashboardServer {
                 res.writeHead(200, {
                     "Content-Type": mime[path.extname(filePath).toLowerCase()] || "text/plain",
                     "Cache-Control": "no-cache, no-store, must-revalidate",
-                    "Pragma": "no-cache",
-                    "Expires": "0"
+                    Pragma: "no-cache",
+                    Expires: "0",
                 });
                 fs.createReadStream(filePath).pipe(res);
                 return;
