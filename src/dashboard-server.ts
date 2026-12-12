@@ -2327,6 +2327,16 @@ export class DashboardServer {
           process.cwd(),
           ".futures-sim-trades.json",
         );
+        // Auto-cuadre exacto al arrancar: balance libre = inicio + PnL cerrado - margen/fees en abiertas
+        const tradesArr = Array.isArray(snap.trades) ? snap.trades : [];
+        const posArr = Array.isArray(snap.positions) ? snap.positions : [];
+        const startBal = Number(snap.state.startingBalanceUsdt || 10);
+        const realizedSum = tradesArr.reduce((a: number, t: any) => a + Number(t.netPnlUsdt || 0), 0);
+        const lockedSum = posArr.reduce(
+          (a: number, p: any) => a + Number(p.marginUsdt || 0) + Number(p.openFeeUsdt ?? Number(p.notionalUsdt || 0) * 0.0005),
+          0,
+        );
+        snap.state.virtualBalanceUsdt = Number((startBal + realizedSum - lockedSum).toFixed(4));
         fs.writeFileSync(
           futStateF,
           JSON.stringify(snap.state, null, 2),
@@ -2334,16 +2344,16 @@ export class DashboardServer {
         );
         fs.writeFileSync(
           futPosF,
-          JSON.stringify(snap.positions || [], null, 2),
+          JSON.stringify(posArr, null, 2),
           "utf-8",
         );
         fs.writeFileSync(
           futTradesF,
-          JSON.stringify(snap.trades || [], null, 2),
+          JSON.stringify(tradesArr, null, 2),
           "utf-8",
         );
         console.log(
-          `☁️ [SUPABASE SIM] Estado restaurado desde nube: Balance $${Number(snap.state.virtualBalanceUsdt ?? 10).toFixed(3)} | ${(snap.positions || []).length} abiertas | ${(snap.trades || []).length} cerradas.`,
+          `☁️ [SUPABASE SIM] Estado restaurado y cuadrado desde nube: Balance $${Number(snap.state.virtualBalanceUsdt ?? 10).toFixed(3)} | ${posArr.length} abiertas | ${tradesArr.length} cerradas.`,
         );
       });
     } catch {}
