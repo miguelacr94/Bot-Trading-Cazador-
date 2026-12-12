@@ -2554,9 +2554,11 @@ export class DashboardServer {
           continue;
         }
 
-        // 2. Umbrales de Breakeven y Trailing TP:
-        //    - Micro-Scalp 1m / Manual (Estilo Miguel): Breakeven +2.0% ROE, Trailing +2.8% ROE (callback 0.15%)
-        //    - Quant 5m normal: R:R >= 1.25:1 dinámico sobre SL
+        // 2. Umbrales de Breakeven, Candado +3% ROE y Trailing TP:
+        //    - Micro-Scalp 1m / Manual:
+        //      * +2.0% ROE -> Breakeven (+0.50% ROE asegurado)
+        //      * +3.0% ROE -> Candado +2.5% ROE garantizado + Trailing pegado (0.10% precio)
+        //      * +6.0% ROE -> Límite duro TP (cobra al instante sin arriesgar mechazo de vuelta)
         const slPctEff =
           pos.stopLossPct && pos.stopLossPct > 0 ? pos.stopLossPct : 0.8;
         const slRoeRisk = slPctEff * (pos.leverage || 5) + 0.5;
@@ -2564,8 +2566,37 @@ export class DashboardServer {
           ? 2.0
           : Math.max(2.5, Number((slRoeRisk * 0.65).toFixed(2)));
         const trailingTriggerRoe = isFastPos
-          ? 2.8
+          ? 3.0
           : Math.max(4.5, Number((slRoeRisk * 1.25).toFixed(2)));
+
+        // Límite duro de Take Profit en Micro-Scalp (+6.0% ROE neto -> cobra de una vez)
+        if (isFastPos && roePct >= 6.0) {
+          const closedTrade = {
+            id: pos.id,
+            symbol: pos.symbol,
+            side: pos.side,
+            entryPrice: pos.entryPrice,
+            exitPrice: curP,
+            marginUsdt: pos.marginUsdt,
+            leverage: pos.leverage,
+            notionalUsdt: pos.notionalUsdt,
+            openTime: pos.openTime,
+            closeTime: nowMs,
+            durationMin: Math.max(1, Math.round((nowMs - pos.openTime) / 60000)),
+            exitReason: "TRAILING_TP",
+            grossPnlUsdt: Number(grossPnl.toFixed(4)),
+            feesUsdt: Number((openFee + exitFee).toFixed(4)),
+            netPnlUsdt: Number(netPnl.toFixed(4)),
+            roePct: Number(roePct.toFixed(2)),
+          };
+          closedItems.push({
+            trade: closedTrade,
+            creditBack: pos.marginUsdt + grossPnl - exitFee,
+            reasonLabel: "🎯 TAKE PROFIT LÍMITE ALCANZADO (+6% ROE)",
+          });
+          dirtyPositions = true;
+          continue;
+        }
 
         // Auto-Breakeven: protege la operación en positivo
         if (!pos.breakevenLocked && roePct >= breakevenTriggerRoe) {
@@ -2580,17 +2611,25 @@ export class DashboardServer {
             `🔒 <b>BREAKEVEN ACTIVADO (SCALPING SIM)</b>\n\n` +
               `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
               `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
-              `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida; meta Trailing TP > +${trailingTriggerRoe.toFixed(1)}% ROE).`,
+              `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida; meta TP desde +${trailingTriggerRoe.toFixed(1)}% ROE).`,
           );
         }
 
-        // 3. Trailing Take Profit automático (callback 0.15% en Micro-Scalp rápido, 0.20% en Quant)
-        const cb = isFastPos ? 0.0015 : 0.002;
+        // 3. Trailing Take Profit automático (en Micro-Scalp: al +3.0% ROE asegura piso mínimo +2.5% ROE + callback 0.10%)
+        const cb = isFastPos ? 0.001 : 0.002;
         if (!pos.trailingActive && roePct >= trailingTriggerRoe) {
           pos.trailingActive = true;
           pos.peakPrice = curP;
           pos.trailingStopPrice =
             pos.side === "LONG" ? curP * (1 - cb) : curP * (1 + cb);
+          if (isFastPos) {
+            // Piso duro +2.5% ROE asegurado (+0.60% precio a 5x)
+            const lockPct = (2.5 / (pos.leverage || 5) + 0.1) / 100;
+            pos.stopLossPrice =
+              pos.side === "LONG"
+                ? pos.entryPrice * (1 + lockPct)
+                : pos.entryPrice * (1 - lockPct);
+          }
           dirtyPositions = true;
         } else if (pos.trailingActive) {
           const isNewPeak =
