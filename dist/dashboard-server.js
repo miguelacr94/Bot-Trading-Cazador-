@@ -8,7 +8,7 @@ import { Spot } from "@binance/connector";
 import { computeRealizedPnl, PNL_SYMBOLS } from "./pnl.js";
 import { marketRangesManager } from "./market-ranges.js";
 import { TelegramNotifier } from "./notifier.js";
-import { evaluateBtcRegime, evaluateFast1mScalpSetup, evaluateQuantScalpSetup, parseBinanceKlines, } from "./scalping-quant.js";
+import { analyzeTimeframeCandles, evaluateBtcRegime, evaluateFast1mScalpSetup, evaluateQuantScalpSetup, parseBinanceKlines, } from "./scalping-quant.js";
 dotenv.config();
 const PORT = parseInt(process.env.DASHBOARD_PORT || process.env.PORT || "25573", 10);
 const COP_PER_USDT = 4200;
@@ -1713,6 +1713,7 @@ export class DashboardServer {
     }
     simLock = Promise.resolve();
     lastSimSlCooldownBySymbol = {};
+    consecutiveAutoSlCount = 0;
     async fetchFuturesKlinesParsed(sym, tf, limit = 70) {
         try {
             const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${limit}`, { signal: AbortSignal.timeout(4000) });
@@ -1768,8 +1769,9 @@ export class DashboardServer {
                         const vol = parseFloat(t.quoteVolume || "0");
                         const hi = parseFloat(t.highPrice || "0");
                         const lo = parseFloat(t.lowPrice || "0");
-                        // Incluir Top volátiles líquidas (>= $80M vol, ej. EVAA, BARD, POWER, SHELL)
-                        return vol >= 80_000_000 && hi > lo && lo > 0;
+                        // Incluir Top volátiles líquidas (>= $80M vol) pero EXCLUIR monedas trampa/manipuladas (> 35% rango 24h)
+                        const rng24 = lo > 0 ? ((hi - lo) / lo) * 100 : 999;
+                        return vol >= 80_000_000 && hi > lo && lo > 0 && rng24 <= 35;
                     })
                         .map((t) => {
                         const price = parseFloat(t.lastPrice || "0");
@@ -1821,10 +1823,10 @@ export class DashboardServer {
                     this.fetchFuturesKlinesParsed(sym, "5m", 65),
                     this.fetchFuturesKlinesParsed(sym, "1m", 25),
                 ]);
-                // Prioridad 1: Modo Micro-Scalping Rápido 1m en monedas volátiles calientes (Estilo Miguel)
+                // Prioridad 1: Modo Multi-Temporal Velas y Mechas (15m + 5m + 1m) en monedas volátiles sanas
                 let sig = null;
                 if (hotSet.has(sym)) {
-                    sig = evaluateFast1mScalpSetup({ symbol: sym, k1, k5 });
+                    sig = evaluateFast1mScalpSetup({ symbol: sym, k15, k1, k5 });
                 }
                 // Prioridad 2: Setups Quant 5m+1m (Squeeze / Pullback) en pares nobles
                 if (!sig) {
@@ -2141,14 +2143,9 @@ export class DashboardServer {
                     kept.push(pos);
                     continue;
                 }
-                // Periodo de gracia tras abrir: 8s en Micro-Scalp 1m rápido, 20s en Quant normal
+                // Stop-Loss y Liquidación se vigilan DESDE EL SEGUNDO 0 (cero periodo de gracia para SL -> nunca más -44%)
                 const isFastPos = !!pos.fastScalp ||
                     (typeof pos.id === "string" && pos.id.startsWith("sim_manual_"));
-                const graceMs = isFastPos ? 8_000 : 20_000;
-                if (nowMs - (pos.openTime || 0) < graceMs) {
-                    kept.push(pos);
-                    continue;
-                }
                 const curP = livePriceMap[pos.symbol] || 0;
                 if (curP <= 0) {
                     kept.push(pos);
@@ -2164,7 +2161,7 @@ export class DashboardServer {
                 const exitFee = pos.notionalUsdt * 0.0005;
                 const netPnl = grossPnl - openFee - exitFee;
                 const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
-                // 1. Verificar Stop-Loss (o Breakeven asegurado) / Liquidación / Time-Stop Anti-Lateralidad (30 min)
+                // 1. Verificar Stop-Loss inmediato / Liquidación / Time-Stop Anti-Lateralidad (>= 20m estancada)
                 const hitSl = pos.stopLossPrice > 0 &&
                     (pos.side === "LONG"
                         ? curP <= pos.stopLossPrice
@@ -2172,15 +2169,13 @@ export class DashboardServer {
                 const hitLiq = roePct <= -90;
                 const openAgeMin = (nowMs - (pos.openTime || nowMs)) / 60000;
                 const hitTimeStop = isFastPos
-                    ? (openAgeMin >= 10 && netPnl > 0 && !pos.trailingActive) ||
-                        (openAgeMin >= 15 && Math.abs(pctMove * 100) < 0.25 && !pos.trailingActive)
+                    ? openAgeMin >= 20 && Math.abs(pctMove * 100) < 0.25 && !pos.trailingActive
                     : openAgeMin >= 45 && Math.abs(pctMove * 100) < 0.25 && !pos.trailingActive;
                 if (hitSl || hitLiq || hitTimeStop) {
                     const isProfitLock = netPnl >= 0;
                     if (hitSl && !isProfitLock) {
-                        // Cooldown tras SL: 5 min en Micro-Scalp rápido, 15 min en Quant normal
-                        this.lastSimSlCooldownBySymbol[pos.symbol] =
-                            nowMs + (isFastPos ? 5 * 60_000 : 15 * 60_000);
+                        // Cooldown estricto de 20 min tras SL para no re-entrar en la misma moneda perdedora
+                        this.lastSimSlCooldownBySymbol[pos.symbol] = nowMs + 20 * 60_000;
                     }
                     const closedTrade = {
                         id: pos.id,
@@ -2215,10 +2210,10 @@ export class DashboardServer {
                     continue;
                 }
                 // 2. Umbrales unificados de Breakeven, Seguro +3% ROE y Trailing TP ("3% o más"):
-                //    * +2.0% ROE -> Breakeven (+0.50% ROE asegurado, ya no puede perder)
+                //    * +2.3% ROE -> Breakeven (+0.60% ROE asegurado, da aire al ruido de 1m)
                 //    * +3.0% ROE -> Piso duro +3.0% ROE garantizado + Trailing pegado (0.08% precio = 0.40% ROE)
                 //    * +6.0% ROE -> Tope duro Take Profit (cobra al instante sin arriesgar mechazo de vuelta)
-                const breakevenTriggerRoe = 2.0;
+                const breakevenTriggerRoe = 2.3;
                 const trailingTriggerRoe = 3.0;
                 // Límite duro de Take Profit (+6.0% ROE neto -> cobra de una vez)
                 if (roePct >= 6.0) {
@@ -2248,10 +2243,10 @@ export class DashboardServer {
                     dirtyPositions = true;
                     continue;
                 }
-                // Auto-Breakeven: protege la operación en positivo al +2.0% ROE
+                // Auto-Breakeven: protege la operación en positivo al +2.3% ROE
                 if (!pos.breakevenLocked && roePct >= breakevenTriggerRoe) {
                     pos.breakevenLocked = true;
-                    const beOffset = 0.002;
+                    const beOffset = 0.0022;
                     pos.stopLossPrice =
                         pos.side === "LONG"
                             ? pos.entryPrice * (1 + beOffset)
@@ -2352,12 +2347,30 @@ export class DashboardServer {
                 for (const item of closedItems) {
                     const tr = item.trade;
                     tradesToCloud.push(tr);
+                    // Cortacircuitos automático: 2 Stop-Loss seguidos en modo auto -> pausa Auto-Entradas y avisa
+                    const isAutoTrade = typeof tr.id === "string" && tr.id.startsWith("sim_auto_");
+                    if (isAutoTrade) {
+                        if (tr.exitReason === "STOP_LOSS" && tr.netPnlUsdt < 0) {
+                            this.consecutiveAutoSlCount += 1;
+                        }
+                        else if (tr.netPnlUsdt > 0) {
+                            this.consecutiveAutoSlCount = 0;
+                        }
+                    }
                     const sign = tr.netPnlUsdt >= 0 ? "+" : "";
                     notificationsToSend.push(`${item.reasonLabel}\n\n` +
                         `• Moneda: <b>${tr.symbol}</b> (${tr.side} ${tr.leverage}x)\n` +
                         `• Entrada: <code>$${Number(tr.entryPrice).toFixed(4)}</code> → Salida: <code>$${Number(tr.exitPrice).toFixed(4)}</code>\n` +
                         `• 💵 Resultado neto: <b>${sign}${Number(tr.netPnlUsdt).toFixed(3)} USDT (${sign}${Number(tr.roePct).toFixed(1)}% ROE)</b>\n` +
                         `• 💼 Saldo libre simulado: <b>$${Number(st.virtualBalanceUsdt).toFixed(3)} USDT</b>`);
+                }
+                if (this.consecutiveAutoSlCount >= 2 && st.autoEntryManualExit) {
+                    st.autoEntryManualExit = false;
+                    fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
+                    this.consecutiveAutoSlCount = 0;
+                    notificationsToSend.push(`🛑 <b>FRENO DE EMERGENCIA ACTIVADO (2 SL SEGUIDOS)</b>\n\n` +
+                        `• El modo <b>Auto-Entradas</b> se pausó automáticamente para proteger tu balance (<b>$${Number(st.virtualBalanceUsdt).toFixed(3)} USDT</b>).\n` +
+                        `• Reactívalo manualmente cuando quieras volver a escanear.`);
                 }
             }
             if (dirtyPositions || closedItems.length > 0) {
@@ -4297,6 +4310,41 @@ export class DashboardServer {
                             `• 🛡️ Stop-Loss: <code>$${stopLossPrice.toFixed(4)}</code> (-${slPct}%)\n` +
                             `• 🎯 Take Profit: <code>$${tpPrice.toFixed(4)}</code> (+${tpPct}%)`)
                             .catch(() => { });
+                        // Grabadora silenciosa de tu patrón manual (foto exacta de velas y mechas 15m + 5m + 1m)
+                        void (async () => {
+                            try {
+                                const [k15, k5, k1] = await Promise.all([
+                                    this.fetchFuturesKlinesParsed(sym, "15m", 30),
+                                    this.fetchFuturesKlinesParsed(sym, "5m", 30),
+                                    this.fetchFuturesKlinesParsed(sym, "1m", 30),
+                                ]);
+                                const snap = {
+                                    id: pos.id,
+                                    ts: pos.openTime,
+                                    symbol: sym,
+                                    side,
+                                    entryPrice: curPrice,
+                                    tf15: analyzeTimeframeCandles(k15),
+                                    tf5: analyzeTimeframeCandles(k5),
+                                    tf1: analyzeTimeframeCandles(k1),
+                                };
+                                const patFile = path.resolve(process.cwd(), ".manual-pattern-log.json");
+                                let arr = [];
+                                if (fs.existsSync(patFile)) {
+                                    try {
+                                        arr = JSON.parse(fs.readFileSync(patFile, "utf-8"));
+                                    }
+                                    catch { }
+                                }
+                                if (!Array.isArray(arr))
+                                    arr = [];
+                                arr.unshift(snap);
+                                if (arr.length > 100)
+                                    arr = arr.slice(0, 100);
+                                fs.writeFileSync(patFile, JSON.stringify(arr, null, 2), "utf-8");
+                            }
+                            catch { }
+                        })();
                         res.writeHead(200, {
                             "Content-Type": "application/json; charset=utf-8",
                         });
@@ -4311,6 +4359,26 @@ export class DashboardServer {
                         res.end(JSON.stringify({ success: false, error: e.message }));
                     }
                 });
+                return;
+            }
+            if (parsedUrl.pathname === "/api/futures/manual-patterns" &&
+                req.method === "GET") {
+                try {
+                    const patFile = path.resolve(process.cwd(), ".manual-pattern-log.json");
+                    let patterns = [];
+                    if (fs.existsSync(patFile)) {
+                        try {
+                            patterns = JSON.parse(fs.readFileSync(patFile, "utf-8"));
+                        }
+                        catch { }
+                    }
+                    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+                    res.end(JSON.stringify({ ok: true, count: patterns.length, patterns }));
+                }
+                catch (e) {
+                    res.writeHead(500, { "Content-Type": "application/json" });
+                    res.end(JSON.stringify({ ok: false, error: e.message }));
+                }
                 return;
             }
             if (parsedUrl.pathname === "/api/futures/sim-manual-close" &&
@@ -4492,6 +4560,9 @@ export class DashboardServer {
                         }
                         else if (data.inverse === undefined) {
                             st.autoEntryManualExit = !st.autoEntryManualExit;
+                        }
+                        if (st.autoEntryManualExit) {
+                            this.consecutiveAutoSlCount = 0;
                         }
                         if (data.inverse !== undefined) {
                             st.autoEntryInverse = !!data.inverse;

@@ -1,3 +1,96 @@
+export function analyzeTimeframeCandles(candles) {
+    if (!Array.isArray(candles) || candles.length < 22)
+        return null;
+    const n = candles.length;
+    const cNow = candles[n - 1];
+    const cPrev = candles[n - 2];
+    const cPrev2 = candles[n - 3];
+    const closes = candles.map((k) => k.c);
+    const ema9Arr = calcEmaSeries(closes, 9);
+    const ema21Arr = calcEmaSeries(closes, 21);
+    const rsiArr = calcRsiSeries(closes, 14);
+    const atrArr = calcAtrPctSeries(candles, 14);
+    const ema9 = ema9Arr[n - 1];
+    const ema21 = ema21Arr[n - 1];
+    const rsi = rsiArr[n - 1];
+    const atrPct = atrArr[n - 1];
+    const measure = (c) => {
+        const rng = Math.max(c.h - c.l, 1e-12);
+        const body = Math.abs(c.c - c.o);
+        const upWick = c.h - Math.max(c.o, c.c);
+        const lowWick = Math.min(c.o, c.c) - c.l;
+        const closePos = (c.c - c.l) / rng;
+        return {
+            bodyPct: body / rng,
+            upWickPct: upWick / rng,
+            lowWickPct: lowWick / rng,
+            closePos,
+            isBull: c.c > c.o,
+            isBear: c.c < c.o,
+        };
+    };
+    const mNow = measure(cNow);
+    const mPrev = measure(cPrev);
+    const mPrev2 = measure(cPrev2);
+    // Martillo / Pinbar alcista (mecha inferior >= 40% y cierre arriba)
+    const prevHammer = mPrev.lowWickPct >= 0.40 && mPrev.closePos >= 0.58;
+    // Estrella fugaz / Pinbar bajista (mecha superior >= 40% y cierre abajo)
+    const prevShootingStar = mPrev.upWickPct >= 0.40 && mPrev.closePos <= 0.42;
+    // Envolvente alcista / bajista en vela cerrada
+    const prevEngulfingBull = mPrev.isBull &&
+        mPrev2.isBear &&
+        cPrev.c >= cPrev2.o &&
+        cPrev.o <= cPrev2.c &&
+        mPrev.bodyPct >= 0.45;
+    const prevEngulfingBear = mPrev.isBear &&
+        mPrev2.isBull &&
+        cPrev.c <= cPrev2.o &&
+        cPrev.o >= cPrev2.c &&
+        mPrev.bodyPct >= 0.45;
+    // Máximo rango de una sola vela en las últimas 6 velas (detecta monedas trampa con mechazos)
+    let maxRecentCandlePct = 0;
+    for (let i = Math.max(0, n - 6); i < n; i++) {
+        const k = candles[i];
+        if (k.o > 0) {
+            const pct = ((k.h - k.l) / k.o) * 100;
+            if (pct > maxRecentCandlePct)
+                maxRecentCandlePct = pct;
+        }
+    }
+    const twoStrongRed = mPrev.isBear && mPrev2.isBear && mPrev.bodyPct >= 0.45 && mPrev2.bodyPct >= 0.45;
+    const twoStrongGreen = mPrev.isBull && mPrev2.isBull && mPrev.bodyPct >= 0.45 && mPrev2.bodyPct >= 0.45;
+    let bias = "NEUTRAL";
+    if (cNow.c > ema9 && ema9 >= ema21 * 0.999)
+        bias = "BULL";
+    else if (cNow.c < ema9 && ema9 <= ema21 * 1.001)
+        bias = "BEAR";
+    return {
+        bias,
+        close: cNow.c,
+        ema9,
+        ema21,
+        rsi: Number(rsi.toFixed(1)),
+        atrPct: Number(atrPct.toFixed(3)),
+        prevBodyPct: Number(mPrev.bodyPct.toFixed(2)),
+        prevUpWickPct: Number(mPrev.upWickPct.toFixed(2)),
+        prevLowWickPct: Number(mPrev.lowWickPct.toFixed(2)),
+        prevBull: mPrev.isBull,
+        prevBear: mPrev.isBear,
+        prevHammer,
+        prevShootingStar,
+        prevEngulfingBull,
+        prevEngulfingBear,
+        nowBodyPct: Number(mNow.bodyPct.toFixed(2)),
+        nowUpWickPct: Number(mNow.upWickPct.toFixed(2)),
+        nowLowWickPct: Number(mNow.lowWickPct.toFixed(2)),
+        nowBull: mNow.isBull,
+        nowBear: mNow.isBear,
+        nowClosePos: Number(mNow.closePos.toFixed(2)),
+        maxRecentCandlePct: Number(maxRecentCandlePct.toFixed(2)),
+        twoStrongRed,
+        twoStrongGreen,
+    };
+}
 export function calcEmaSeries(values, period) {
     if (values.length === 0)
         return [];
@@ -344,106 +437,170 @@ export function evaluateQuantScalpSetup(params) {
     return null;
 }
 /**
- * Modo Micro-Scalping Rápido 1m (Estilo Miguel):
- * Opera exclusivamente monedas volátiles líquidas (EVAA, BARD, POWER, SHELL, etc.)
- * buscando impulsos limpios de 1 minuto con volumen y CVD real para entrar y cobrar
- * en 1 a 3 minutos (+2.5% a +5.5%+ ROE a 5x, dejando correr bombas con Trailing ajustado).
+ * Modo Multi-Temporal de Velas y Mechas (15m + 5m + 1m):
+ * Lee el comportamiento real de las velas y sus mechas en 15m (brújula), 5m (estructura)
+ * y 1m (gatillo de precisión por rechazo de mecha o continuación limpia tras respiro).
+ * - Prohíbe monedas trampa con mechazos > 1.8% por vela de 1m.
+ * - Prohíbe perseguir velas ya estiradas (anti-clímax).
+ * - Exige alineación sin mechas opuestas bloqueando en 15m ni en 5m.
  */
 export function evaluateFast1mScalpSetup(params) {
-    const { symbol, k1, k5 } = params;
-    if (k1.length < 22 || k5.length < 25)
+    const { symbol, k15, k1, k5 } = params;
+    if (k1.length < 22 || k5.length < 22)
+        return null;
+    const tf1 = analyzeTimeframeCandles(k1);
+    const tf5 = analyzeTimeframeCandles(k5);
+    const tf15 = k15 && k15.length >= 22 ? analyzeTimeframeCandles(k15) : null;
+    if (!tf1 || !tf5)
+        return null;
+    // 1. Filtro anti-moneda trampa / anti-manipulación (evita saltos de +8% como POWER/PREDICT)
+    //    Requiere volatilidad sana y controlable en 1m: ATR [0.14% .. 0.85%] y ninguna vela reciente > 1.8%
+    if (tf1.atrPct < 0.14 || tf1.atrPct > 0.85)
+        return null;
+    if (tf1.maxRecentCandlePct > 1.85)
         return null;
     const n1 = k1.length;
     const cNow = k1[n1 - 1];
     const cPrev = k1[n1 - 2];
-    const rngNow = cNow.h - cNow.l;
-    if (rngNow <= 0 || cNow.c <= 0)
-        return null;
-    const closes1 = k1.map((k) => k.c);
-    const ema9_1 = calcEmaSeries(closes1, 9);
-    const rsi1Arr = calcRsiSeries(closes1, 14);
-    const atr1Arr = calcAtrPctSeries(k1, 14);
-    const atr1 = atr1Arr[n1 - 1];
-    // Requiere moneda viva en 1m (0.14% a 1.60% por vela de 1m)
-    if (atr1 < 0.14 || atr1 > 1.60)
+    const cPrev3 = k1[n1 - 4];
+    if (cNow.c <= 0 || cPrev3.o <= 0)
         return null;
     const avgVol1 = k1.slice(n1 - 16, n1 - 1).reduce((a, b) => a + b.vol, 0) / 15;
-    const volNow = cNow.vol;
-    const volPrev = cPrev.vol;
-    const volRatio = avgVol1 > 0 ? Math.max(volNow, volPrev) / avgVol1 : 1;
+    const volRatio = avgVol1 > 0 ? Math.max(cNow.vol, cPrev.vol) / avgVol1 : 1;
     const cvdNow = cNow.vol > 0 ? (cNow.buyVol / cNow.vol) * 100 : 50;
     const cvdPrev = cPrev.vol > 0 ? (cPrev.buyVol / cPrev.vol) * 100 : 50;
     const cvdAvg = (cvdNow + cvdPrev) / 2;
-    const rsi1 = rsi1Arr[n1 - 1];
-    const e9_1 = ema9_1[n1 - 1];
-    const upWick = (cNow.h - Math.max(cNow.o, cNow.c)) / rngNow;
-    const lowWick = (Math.min(cNow.o, cNow.c) - cNow.l) / rngNow;
-    // Contexto 5m para no entrar contra un muro vertical
-    const closes5 = k5.map((k) => k.c);
-    const ema21_5 = calcEmaSeries(closes5, 21);
-    const e21_5 = ema21_5[ema21_5.length - 1];
-    // SL rápido calibrado al ATR de 1m [0.70% .. 1.00%] (a 5x = -4.0% a -5.5% ROE máx)
-    const slPct = Number(Math.max(0.70, Math.min(1.00, atr1 * 3.2)).toFixed(2));
-    const tpPct = 0.70; // Meta rápida +3.0% ROE neto para disparar Trailing ajustado
-    // LONG 1m: 2 velas alcistas o rebote sobre EMA9 1m rompiendo máximo anterior con volumen y flujo comprador
-    const bullImpulse = cNow.c > cNow.o &&
-        cPrev.c >= cPrev.o * 0.9995 &&
-        cNow.c >= cPrev.h * 0.9992 &&
-        cNow.c > e9_1 &&
-        cNow.c >= e21_5 * 0.992 &&
-        upWick < 0.35 &&
-        volRatio >= 1.25 &&
-        cvdNow >= 56 &&
-        cvdAvg >= 54 &&
-        rsi1 >= 46 &&
-        rsi1 <= 72;
-    if (bullImpulse) {
-        const score = Math.min(99, Math.round(74 + (volRatio - 1.25) * 10 + (cvdNow - 56) * 0.6));
-        return {
-            symbol,
-            side: "LONG",
-            pattern: "FAST_1M_MOMENTUM",
-            fastScalp: true,
-            score,
-            curPrice: cNow.c,
-            atrPct: Number(atr1.toFixed(3)),
-            slPct,
-            tpPct,
-            volRatio: Number(volRatio.toFixed(2)),
-            cvd5m: Number(cvdNow.toFixed(1)),
-            rsi5m: Number(rsi1.toFixed(1)),
-            reason: `⚡ Micro-Scalp 1m LONG (Score ${score}/100): Vol ${volRatio.toFixed(1)}x, CVD 1m ${cvdNow.toFixed(0)}%, ATR 1m ${atr1.toFixed(2)}%. SL -${slPct}% | Trailing rápido +2.8% ROE.`,
-        };
+    // Anti-persecución: cuánto ya corrió en las últimas 3 velas de 1m vs ATR
+    const move3BarsPct = ((cNow.c - cPrev3.o) / cPrev3.o) * 100;
+    const overextendedUp = move3BarsPct > Math.max(0.85, tf1.atrPct * 2.1);
+    const overextendedDown = move3BarsPct < -Math.max(0.85, tf1.atrPct * 2.1);
+    // SL calibrado al ATR 1m [0.65% .. 0.90%] (a 5x = -3.7% a -5.0% ROE máx, nunca -44%)
+    const slPct = Number(Math.max(0.65, Math.min(0.90, tf1.atrPct * 2.8)).toFixed(2));
+    const tpPct = 0.70; // Meta rápida +3.0% ROE neto para activar Seguro +3% y Trailing
+    // 2. Filtros de Mechas y Estructura en 15m y 5m
+    const tf15BlocksLong = tf15 != null &&
+        (tf15.prevShootingStar ||
+            (tf15.nowUpWickPct >= 0.45 && tf15.nowClosePos <= 0.45) ||
+            (tf15.twoStrongRed && tf15.close < tf15.ema9));
+    const tf15BlocksShort = tf15 != null &&
+        (tf15.prevHammer ||
+            (tf15.nowLowWickPct >= 0.45 && tf15.nowClosePos >= 0.55) ||
+            (tf15.twoStrongGreen && tf15.close > tf15.ema9));
+    const tf5SupportsLong = !tf5.prevShootingStar &&
+        tf5.nowUpWickPct < 0.38 &&
+        (tf5.bias === "BULL" ||
+            tf5.prevHammer ||
+            tf5.prevEngulfingBull ||
+            (tf5.nowBull && tf5.nowClosePos >= 0.62));
+    const tf5SupportsShort = !tf5.prevHammer &&
+        tf5.nowLowWickPct < 0.38 &&
+        (tf5.bias === "BEAR" ||
+            tf5.prevShootingStar ||
+            tf5.prevEngulfingBear ||
+            (tf5.nowBear && tf5.nowClosePos <= 0.38));
+    const tf15AlignedLong = !tf15 ||
+        tf15.bias === "BULL" ||
+        tf15.prevHammer ||
+        tf15.prevEngulfingBull ||
+        tf15.nowLowWickPct >= 0.38;
+    const tf15AlignedShort = !tf15 ||
+        tf15.bias === "BEAR" ||
+        tf15.prevShootingStar ||
+        tf15.prevEngulfingBear ||
+        tf15.nowUpWickPct >= 0.38;
+    // ===================== EVALUACIÓN LONG (15m + 5m + 1m) =====================
+    if (!tf15BlocksLong && tf5SupportsLong && !overextendedUp) {
+        // Patrón A: Rebote de Mecha / Martillo / Envolvente en 1m confirmado por vela actual
+        const wickReboundLong = (tf1.prevHammer || tf1.prevEngulfingBull) &&
+            tf1.nowBull &&
+            tf1.nowUpWickPct < 0.28 &&
+            cNow.c > (cPrev.o + cPrev.c) / 2 &&
+            volRatio >= 1.15 &&
+            cvdNow >= 55 &&
+            tf1.rsi >= 32 &&
+            tf1.rsi <= 65;
+        // Patrón B: Continuación Limpia MTF (15m + 5m + 1m empujando juntos sin mecha techo)
+        const mtfContinuationLong = tf15AlignedLong &&
+            tf5.bias === "BULL" &&
+            tf1.nowBull &&
+            tf1.nowBodyPct >= 0.45 &&
+            tf1.nowUpWickPct < 0.24 &&
+            cNow.c > tf1.ema9 &&
+            volRatio >= 1.25 &&
+            cvdNow >= 57 &&
+            cvdAvg >= 55 &&
+            tf1.rsi >= 45 &&
+            tf1.rsi <= 67;
+        if (wickReboundLong || mtfContinuationLong) {
+            const pattern = wickReboundLong
+                ? "WICK_REJECTION_MTF"
+                : "MTF_CANDLE_CONTINUATION";
+            const bonus15 = tf15 && tf15.bias === "BULL" ? 6 : 0;
+            const bonusWick = wickReboundLong ? 5 : 0;
+            const score = Math.min(99, Math.round(75 + bonus15 + bonusWick + (volRatio - 1.15) * 8 + (cvdNow - 55) * 0.5));
+            return {
+                symbol,
+                side: "LONG",
+                pattern,
+                fastScalp: true,
+                score,
+                curPrice: cNow.c,
+                atrPct: tf1.atrPct,
+                slPct,
+                tpPct,
+                volRatio: Number(volRatio.toFixed(2)),
+                cvd5m: Number(cvdNow.toFixed(1)),
+                rsi5m: tf1.rsi,
+                reason: `🕯️ ${wickReboundLong ? "Rechazo de Mecha" : "Velas MTF"} 15m(${tf15?.bias || "OK"})+5m(${tf5.bias})+1m LONG (Score ${score}/100): Mecha inf ${(tf1.prevLowWickPct * 100).toFixed(0)}%, Vol ${volRatio.toFixed(1)}x, CVD ${cvdNow.toFixed(0)}%. SL -${slPct}% | Seguro +3% ROE.`,
+            };
+        }
     }
-    // SHORT 1m: 2 velas bajistas o rechazo bajo EMA9 1m rompiendo mínimo anterior con volumen y flujo vendedor
-    const bearImpulse = cNow.c < cNow.o &&
-        cPrev.c <= cPrev.o * 1.0005 &&
-        cNow.c <= cPrev.l * 1.0008 &&
-        cNow.c < e9_1 &&
-        cNow.c <= e21_5 * 1.008 &&
-        lowWick < 0.35 &&
-        volRatio >= 1.25 &&
-        cvdNow <= 44 &&
-        cvdAvg <= 46 &&
-        rsi1 >= 28 &&
-        rsi1 <= 54;
-    if (bearImpulse) {
-        const score = Math.min(99, Math.round(74 + (volRatio - 1.25) * 10 + (44 - cvdNow) * 0.6));
-        return {
-            symbol,
-            side: "SHORT",
-            pattern: "FAST_1M_MOMENTUM",
-            fastScalp: true,
-            score,
-            curPrice: cNow.c,
-            atrPct: Number(atr1.toFixed(3)),
-            slPct,
-            tpPct,
-            volRatio: Number(volRatio.toFixed(2)),
-            cvd5m: Number(cvdNow.toFixed(1)),
-            rsi5m: Number(rsi1.toFixed(1)),
-            reason: `⚡ Micro-Scalp 1m SHORT (Score ${score}/100): Vol ${volRatio.toFixed(1)}x, ${(100 - cvdNow).toFixed(0)}% ventas 1m, ATR 1m ${atr1.toFixed(2)}%. SL -${slPct}% | Trailing rápido +2.8% ROE.`,
-        };
+    // ===================== EVALUACIÓN SHORT (15m + 5m + 1m) =====================
+    if (!tf15BlocksShort && tf5SupportsShort && !overextendedDown) {
+        // Patrón A: Rechazo de Mecha Superior / Estrella Fugaz / Envolvente Bajista en 1m
+        const wickReboundShort = (tf1.prevShootingStar || tf1.prevEngulfingBear) &&
+            tf1.nowBear &&
+            tf1.nowLowWickPct < 0.28 &&
+            cNow.c < (cPrev.o + cPrev.c) / 2 &&
+            volRatio >= 1.15 &&
+            cvdNow <= 45 &&
+            tf1.rsi >= 35 &&
+            tf1.rsi <= 68;
+        // Patrón B: Continuación Limpia MTF Bajista (15m + 5m + 1m cayendo juntos sin mecha piso)
+        const mtfContinuationShort = tf15AlignedShort &&
+            tf5.bias === "BEAR" &&
+            tf1.nowBear &&
+            tf1.nowBodyPct >= 0.45 &&
+            tf1.nowLowWickPct < 0.24 &&
+            cNow.c < tf1.ema9 &&
+            volRatio >= 1.25 &&
+            cvdNow <= 43 &&
+            cvdAvg <= 45 &&
+            tf1.rsi >= 33 &&
+            tf1.rsi <= 55;
+        if (wickReboundShort || mtfContinuationShort) {
+            const pattern = wickReboundShort
+                ? "WICK_REJECTION_MTF"
+                : "MTF_CANDLE_CONTINUATION";
+            const bonus15 = tf15 && tf15.bias === "BEAR" ? 6 : 0;
+            const bonusWick = wickReboundShort ? 5 : 0;
+            const score = Math.min(99, Math.round(75 + bonus15 + bonusWick + (volRatio - 1.15) * 8 + (45 - cvdNow) * 0.5));
+            return {
+                symbol,
+                side: "SHORT",
+                pattern,
+                fastScalp: true,
+                score,
+                curPrice: cNow.c,
+                atrPct: tf1.atrPct,
+                slPct,
+                tpPct,
+                volRatio: Number(volRatio.toFixed(2)),
+                cvd5m: Number(cvdNow.toFixed(1)),
+                rsi5m: tf1.rsi,
+                reason: `🕯️ ${wickReboundShort ? "Rechazo de Mecha" : "Velas MTF"} 15m(${tf15?.bias || "OK"})+5m(${tf5.bias})+1m SHORT (Score ${score}/100): Mecha sup ${(tf1.prevUpWickPct * 100).toFixed(0)}%, Vol ${volRatio.toFixed(1)}x, ${(100 - cvdNow).toFixed(0)}% ventas. SL -${slPct}% | Seguro +3% ROE.`,
+            };
+        }
     }
     return null;
 }
