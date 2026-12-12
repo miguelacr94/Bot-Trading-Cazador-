@@ -11,7 +11,8 @@ export interface ScalpCandle {
 export interface QuantScalpSignal {
   symbol: string;
   side: "LONG" | "SHORT";
-  pattern: "SQUEEZE_BREAKOUT" | "PULLBACK_1M_TRIGGER";
+  pattern: "SQUEEZE_BREAKOUT" | "PULLBACK_1M_TRIGGER" | "FAST_1M_MOMENTUM";
+  fastScalp?: boolean;
   score: number;
   curPrice: number;
   atrPct: number;
@@ -424,6 +425,127 @@ export function evaluateQuantScalpSetup(params: {
       cvd5m: Number(cvd5.toFixed(1)),
       rsi5m: Number(rsi5.toFixed(1)),
       reason: `🚀 Ruptura de Flujo Bajista (Score ${score}/100): Vol ${volRatio5.toFixed(1)}x, ${(100 - cvd5).toFixed(0)}% ventas, ${btcRegime.summary}. SL ATR -${slPct}%.`,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Modo Micro-Scalping Rápido 1m (Estilo Miguel):
+ * Opera exclusivamente monedas volátiles líquidas (EVAA, BARD, POWER, SHELL, etc.)
+ * buscando impulsos limpios de 1 minuto con volumen y CVD real para entrar y cobrar
+ * en 1 a 3 minutos (+2.5% a +5.5%+ ROE a 5x, dejando correr bombas con Trailing ajustado).
+ */
+export function evaluateFast1mScalpSetup(params: {
+  symbol: string;
+  k1: ScalpCandle[];
+  k5: ScalpCandle[];
+}): QuantScalpSignal | null {
+  const { symbol, k1, k5 } = params;
+  if (k1.length < 22 || k5.length < 25) return null;
+
+  const n1 = k1.length;
+  const cNow = k1[n1 - 1];
+  const cPrev = k1[n1 - 2];
+  const rngNow = cNow.h - cNow.l;
+  if (rngNow <= 0 || cNow.c <= 0) return null;
+
+  const closes1 = k1.map((k) => k.c);
+  const ema9_1 = calcEmaSeries(closes1, 9);
+  const rsi1Arr = calcRsiSeries(closes1, 14);
+  const atr1Arr = calcAtrPctSeries(k1, 14);
+
+  const atr1 = atr1Arr[n1 - 1];
+  // Requiere moneda viva en 1m (0.14% a 1.60% por vela de 1m)
+  if (atr1 < 0.14 || atr1 > 1.60) return null;
+
+  const avgVol1 = k1.slice(n1 - 16, n1 - 1).reduce((a, b) => a + b.vol, 0) / 15;
+  const volNow = cNow.vol;
+  const volPrev = cPrev.vol;
+  const volRatio = avgVol1 > 0 ? Math.max(volNow, volPrev) / avgVol1 : 1;
+
+  const cvdNow = cNow.vol > 0 ? (cNow.buyVol / cNow.vol) * 100 : 50;
+  const cvdPrev = cPrev.vol > 0 ? (cPrev.buyVol / cPrev.vol) * 100 : 50;
+  const cvdAvg = (cvdNow + cvdPrev) / 2;
+  const rsi1 = rsi1Arr[n1 - 1];
+  const e9_1 = ema9_1[n1 - 1];
+
+  const upWick = (cNow.h - Math.max(cNow.o, cNow.c)) / rngNow;
+  const lowWick = (Math.min(cNow.o, cNow.c) - cNow.l) / rngNow;
+
+  // Contexto 5m para no entrar contra un muro vertical
+  const closes5 = k5.map((k) => k.c);
+  const ema21_5 = calcEmaSeries(closes5, 21);
+  const e21_5 = ema21_5[ema21_5.length - 1];
+
+  // SL rápido calibrado al ATR de 1m [0.70% .. 1.00%] (a 5x = -4.0% a -5.5% ROE máx)
+  const slPct = Number(Math.max(0.70, Math.min(1.00, atr1 * 3.2)).toFixed(2));
+  const tpPct = 0.70; // Meta rápida +3.0% ROE neto para disparar Trailing ajustado
+
+  // LONG 1m: 2 velas alcistas o rebote sobre EMA9 1m rompiendo máximo anterior con volumen y flujo comprador
+  const bullImpulse =
+    cNow.c > cNow.o &&
+    cPrev.c >= cPrev.o * 0.9995 &&
+    cNow.c >= cPrev.h * 0.9992 &&
+    cNow.c > e9_1 &&
+    cNow.c >= e21_5 * 0.992 &&
+    upWick < 0.35 &&
+    volRatio >= 1.25 &&
+    cvdNow >= 56 &&
+    cvdAvg >= 54 &&
+    rsi1 >= 46 &&
+    rsi1 <= 72;
+
+  if (bullImpulse) {
+    const score = Math.min(99, Math.round(74 + (volRatio - 1.25) * 10 + (cvdNow - 56) * 0.6));
+    return {
+      symbol,
+      side: "LONG",
+      pattern: "FAST_1M_MOMENTUM",
+      fastScalp: true,
+      score,
+      curPrice: cNow.c,
+      atrPct: Number(atr1.toFixed(3)),
+      slPct,
+      tpPct,
+      volRatio: Number(volRatio.toFixed(2)),
+      cvd5m: Number(cvdNow.toFixed(1)),
+      rsi5m: Number(rsi1.toFixed(1)),
+      reason: `⚡ Micro-Scalp 1m LONG (Score ${score}/100): Vol ${volRatio.toFixed(1)}x, CVD 1m ${cvdNow.toFixed(0)}%, ATR 1m ${atr1.toFixed(2)}%. SL -${slPct}% | Trailing rápido +2.8% ROE.`,
+    };
+  }
+
+  // SHORT 1m: 2 velas bajistas o rechazo bajo EMA9 1m rompiendo mínimo anterior con volumen y flujo vendedor
+  const bearImpulse =
+    cNow.c < cNow.o &&
+    cPrev.c <= cPrev.o * 1.0005 &&
+    cNow.c <= cPrev.l * 1.0008 &&
+    cNow.c < e9_1 &&
+    cNow.c <= e21_5 * 1.008 &&
+    lowWick < 0.35 &&
+    volRatio >= 1.25 &&
+    cvdNow <= 44 &&
+    cvdAvg <= 46 &&
+    rsi1 >= 28 &&
+    rsi1 <= 54;
+
+  if (bearImpulse) {
+    const score = Math.min(99, Math.round(74 + (volRatio - 1.25) * 10 + (44 - cvdNow) * 0.6));
+    return {
+      symbol,
+      side: "SHORT",
+      pattern: "FAST_1M_MOMENTUM",
+      fastScalp: true,
+      score,
+      curPrice: cNow.c,
+      atrPct: Number(atr1.toFixed(3)),
+      slPct,
+      tpPct,
+      volRatio: Number(volRatio.toFixed(2)),
+      cvd5m: Number(cvdNow.toFixed(1)),
+      rsi5m: Number(rsi1.toFixed(1)),
+      reason: `⚡ Micro-Scalp 1m SHORT (Score ${score}/100): Vol ${volRatio.toFixed(1)}x, ${(100 - cvdNow).toFixed(0)}% ventas 1m, ATR 1m ${atr1.toFixed(2)}%. SL -${slPct}% | Trailing rápido +2.8% ROE.`,
     };
   }
 

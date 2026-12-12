@@ -8,7 +8,7 @@ import { Spot } from "@binance/connector";
 import { computeRealizedPnl, PNL_SYMBOLS } from "./pnl.js";
 import { marketRangesManager } from "./market-ranges.js";
 import { TelegramNotifier } from "./notifier.js";
-import { evaluateBtcRegime, evaluateQuantScalpSetup, parseBinanceKlines, } from "./scalping-quant.js";
+import { evaluateBtcRegime, evaluateFast1mScalpSetup, evaluateQuantScalpSetup, parseBinanceKlines, } from "./scalping-quant.js";
 dotenv.config();
 const PORT = parseInt(process.env.DASHBOARD_PORT || process.env.PORT || "25573", 10);
 const COP_PER_USDT = 4200;
@@ -1768,9 +1768,8 @@ export class DashboardServer {
                         const vol = parseFloat(t.quoteVolume || "0");
                         const hi = parseFloat(t.highPrice || "0");
                         const lo = parseFloat(t.lowPrice || "0");
-                        const chg = Math.abs(parseFloat(t.priceChangePercent || "0"));
-                        // Descartar bombas extremas (>35% en 24h) para riesgo medio sano
-                        return vol >= 80_000_000 && hi > lo && lo > 0 && chg <= 35;
+                        // Incluir Top volátiles líquidas (>= $80M vol, ej. EVAA, BARD, POWER, SHELL)
+                        return vol >= 80_000_000 && hi > lo && lo > 0;
                     })
                         .map((t) => {
                         const price = parseFloat(t.lastPrice || "0");
@@ -1808,25 +1807,35 @@ export class DashboardServer {
         const btcRegime = evaluateBtcRegime(btc5, btc1);
         const nowMs = Date.now();
         const candidates = [];
-        await Promise.all(scanSet.map(async (sym) => {
+        const hotSet = new Set(hotCoins.slice(0, 6).map((c) => c.symbol));
+        const allScanSyms = Array.from(new Set([...Array.from(hotSet), ...scanSet]));
+        await Promise.all(allScanSyms.map(async (sym) => {
             if (openSymbols.has(sym))
                 return;
             const slCoolUntil = this.lastSimSlCooldownBySymbol[sym] || 0;
             if (nowMs < slCoolUntil)
-                return; // 15-min cooldown tras SL
+                return; // cooldown tras SL
             try {
                 const [k15, k5, k1] = await Promise.all([
                     this.fetchFuturesKlinesParsed(sym, "15m", 40),
                     this.fetchFuturesKlinesParsed(sym, "5m", 65),
                     this.fetchFuturesKlinesParsed(sym, "1m", 25),
                 ]);
-                const sig = evaluateQuantScalpSetup({
-                    symbol: sym,
-                    k15,
-                    k5,
-                    k1,
-                    btcRegime,
-                });
+                // Prioridad 1: Modo Micro-Scalping Rápido 1m en monedas volátiles calientes (Estilo Miguel)
+                let sig = null;
+                if (hotSet.has(sym)) {
+                    sig = evaluateFast1mScalpSetup({ symbol: sym, k1, k5 });
+                }
+                // Prioridad 2: Setups Quant 5m+1m (Squeeze / Pullback) en pares nobles
+                if (!sig) {
+                    sig = evaluateQuantScalpSetup({
+                        symbol: sym,
+                        k15,
+                        k5,
+                        k1,
+                        btcRegime,
+                    });
+                }
                 if (sig && sig.score >= 70) {
                     const finalSide = inverseMode
                         ? sig.side === "LONG"
@@ -1916,7 +1925,10 @@ export class DashboardServer {
             openTime: nowMs,
             status: "OPEN",
             manualExitOnly: true,
-            rationale: `🤖 Quant ${bestSignal.pattern === "SQUEEZE_BREAKOUT" ? "Squeeze" : "Pullback 1m"} (${bestSignal.score}/100 | SL ATR -${slPct}%)`,
+            fastScalp: !!bestSignal.fastScalp,
+            rationale: bestSignal.fastScalp
+                ? `⚡ Micro-Scalp 1m (${bestSignal.score}/100 | SL -${slPct}%)`
+                : `🤖 Quant ${bestSignal.pattern === "SQUEEZE_BREAKOUT" ? "Squeeze" : "Pullback 1m"} (${bestSignal.score}/100 | SL ATR -${slPct}%)`,
         };
         let opened = false;
         await this.withSimLock(() => {
@@ -2026,8 +2038,8 @@ export class DashboardServer {
         every("cloudData", 5000, () => this.refreshCloudData());
         every("prices", 2000, () => this.refreshPrices());
         every("hunting", 3000, () => this.refreshHuntingTelemetry());
-        every("simScalpExitManager", 5000, () => this.manageSimScalpExits());
-        every("simQuantAutoEntry", 20000, () => this.scanAndAutoEnterQuantScalp());
+        every("simScalpExitManager", 3000, () => this.manageSimScalpExits());
+        every("simQuantAutoEntry", 10000, () => this.scanAndAutoEnterQuantScalp());
         every("ranges", 30000, async () => {
             try {
                 await marketRangesManager.getMarketRanges([
@@ -2122,8 +2134,11 @@ export class DashboardServer {
                     kept.push(pos);
                     continue;
                 }
-                // Periodo de gracia de 20 segundos tras abrir: evitar cierres instantáneos por spread/ruido
-                if (nowMs - (pos.openTime || 0) < 20_000) {
+                // Periodo de gracia tras abrir: 8s en Micro-Scalp 1m rápido, 20s en Quant normal
+                const isFastPos = !!pos.fastScalp ||
+                    (typeof pos.id === "string" && pos.id.startsWith("sim_manual_"));
+                const graceMs = isFastPos ? 8_000 : 20_000;
+                if (nowMs - (pos.openTime || 0) < graceMs) {
                     kept.push(pos);
                     continue;
                 }
@@ -2149,12 +2164,16 @@ export class DashboardServer {
                         : curP >= pos.stopLossPrice);
                 const hitLiq = roePct <= -90;
                 const openAgeMin = (nowMs - (pos.openTime || nowMs)) / 60000;
-                const hitTimeStop = openAgeMin >= 30 && Math.abs(pctMove * 100) < 0.25 && !pos.trailingActive;
+                const hitTimeStop = isFastPos
+                    ? (openAgeMin >= 10 && netPnl > 0 && !pos.trailingActive) ||
+                        (openAgeMin >= 15 && Math.abs(pctMove * 100) < 0.25 && !pos.trailingActive)
+                    : openAgeMin >= 45 && Math.abs(pctMove * 100) < 0.25 && !pos.trailingActive;
                 if (hitSl || hitLiq || hitTimeStop) {
                     const isProfitLock = netPnl >= 0;
                     if (hitSl && !isProfitLock) {
-                        // Cooldown de 15 minutos en la moneda si acaba de cerrar por Stop-Loss
-                        this.lastSimSlCooldownBySymbol[pos.symbol] = nowMs + 15 * 60_000;
+                        // Cooldown tras SL: 5 min en Micro-Scalp rápido, 15 min en Quant normal
+                        this.lastSimSlCooldownBySymbol[pos.symbol] =
+                            nowMs + (isFastPos ? 5 * 60_000 : 15 * 60_000);
                     }
                     const closedTrade = {
                         id: pos.id,
@@ -2184,26 +2203,33 @@ export class DashboardServer {
                     dirtyPositions = true;
                     continue;
                 }
-                // 2. Calcular umbral dinámico para que el Trailing TP SIEMPRE cierre POR ENCIMA del Stop-Loss (R:R >= 1.25:1)
+                // 2. Umbrales de Breakeven y Trailing TP:
+                //    - Micro-Scalp 1m / Manual (Estilo Miguel): Breakeven +2.0% ROE, Trailing +2.8% ROE (callback 0.15%)
+                //    - Quant 5m normal: R:R >= 1.25:1 dinámico sobre SL
                 const slPctEff = pos.stopLossPct && pos.stopLossPct > 0 ? pos.stopLossPct : 0.8;
                 const slRoeRisk = slPctEff * (pos.leverage || 5) + 0.5;
-                const breakevenTriggerRoe = Math.max(2.5, Number((slRoeRisk * 0.65).toFixed(2)));
-                const trailingTriggerRoe = Math.max(5.0, Number((slRoeRisk * 1.25).toFixed(2)));
-                // Auto-Breakeven: protege la operación en positivo (+0.30% precio ≈ +1.0% ROE neto a 5x)
+                const breakevenTriggerRoe = isFastPos
+                    ? 2.0
+                    : Math.max(2.5, Number((slRoeRisk * 0.65).toFixed(2)));
+                const trailingTriggerRoe = isFastPos
+                    ? 2.8
+                    : Math.max(4.5, Number((slRoeRisk * 1.25).toFixed(2)));
+                // Auto-Breakeven: protege la operación en positivo
                 if (!pos.breakevenLocked && roePct >= breakevenTriggerRoe) {
                     pos.breakevenLocked = true;
+                    const beOffset = isFastPos ? 0.002 : 0.003;
                     pos.stopLossPrice =
                         pos.side === "LONG"
-                            ? pos.entryPrice * 1.003
-                            : pos.entryPrice * 0.997;
+                            ? pos.entryPrice * (1 + beOffset)
+                            : pos.entryPrice * (1 - beOffset);
                     dirtyPositions = true;
                     notificationsToSend.push(`🔒 <b>BREAKEVEN ACTIVADO (SCALPING SIM)</b>\n\n` +
                         `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
                         `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
                         `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida; meta Trailing TP > +${trailingTriggerRoe.toFixed(1)}% ROE).`);
                 }
-                // 3. Trailing Take Profit automático SIEMPRE superior al Stop-Loss (R:R >= 1.25:1, callback 0.20% precio)
-                const cb = 0.002;
+                // 3. Trailing Take Profit automático (callback 0.15% en Micro-Scalp rápido, 0.20% en Quant)
+                const cb = isFastPos ? 0.0015 : 0.002;
                 if (!pos.trailingActive && roePct >= trailingTriggerRoe) {
                     pos.trailingActive = true;
                     pos.peakPrice = curP;
@@ -4172,12 +4198,45 @@ export class DashboardServer {
                             status: "OPEN",
                             rationale: `Scalping Manual (${leverage}x | SL -${slPct}% | TP +${tpPct}%)`,
                         };
-                        posArr.push(pos);
-                        st.isSimulated = true;
-                        st.virtualBalanceUsdt = Number((st.virtualBalanceUsdt - marginUsdt - openFee).toFixed(4));
-                        fs.writeFileSync(futPosF, JSON.stringify(posArr, null, 2), "utf-8");
-                        fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
-                        this.persistFuturesSimToCloud();
+                        let openErr = null;
+                        await this.withSimLock(() => {
+                            let latestPos = [];
+                            if (fs.existsSync(futPosF)) {
+                                try {
+                                    latestPos = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
+                                }
+                                catch { }
+                            }
+                            let latestSt = { ...st };
+                            if (fs.existsSync(futStateF)) {
+                                try {
+                                    latestSt = { ...latestSt, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                                }
+                                catch { }
+                            }
+                            if ((latestSt.virtualBalanceUsdt || 0) < marginUsdt && latestPos.length === 0) {
+                                latestSt.virtualBalanceUsdt = 10;
+                                latestSt.startingBalanceUsdt = 10;
+                                latestSt.defaultMarginPerTrade = 2.5;
+                                latestSt.isSimulated = true;
+                            }
+                            if ((latestSt.virtualBalanceUsdt || 0) < marginUsdt) {
+                                openErr = `Saldo virtual insuficiente ($${(latestSt.virtualBalanceUsdt || 0).toFixed(2)} USDT). Usa el botón Reiniciar a $10 USDT.`;
+                                return;
+                            }
+                            latestPos.push(pos);
+                            latestSt.isSimulated = true;
+                            latestSt.virtualBalanceUsdt = Number((latestSt.virtualBalanceUsdt - marginUsdt - openFee).toFixed(4));
+                            fs.writeFileSync(futPosF, JSON.stringify(latestPos, null, 2), "utf-8");
+                            fs.writeFileSync(futStateF, JSON.stringify(latestSt, null, 2), "utf-8");
+                            st = latestSt;
+                            this.persistFuturesSimToCloud();
+                        });
+                        if (openErr) {
+                            res.writeHead(400, { "Content-Type": "application/json" });
+                            res.end(JSON.stringify({ success: false, error: openErr }));
+                            return;
+                        }
                         const sideEmoji = side === "LONG" ? "🟢" : "🔴";
                         this.notifier
                             .send(`⚡ <b>SCALPING MANUAL ABIERTO (SIMULADOR)</b>\n\n` +
@@ -4275,53 +4334,68 @@ export class DashboardServer {
                             netPnlUsdt: Number(netPnl.toFixed(4)),
                             roePct: Number(roePct.toFixed(2)),
                         };
-                        posArr.splice(idx, 1);
-                        fs.writeFileSync(futPosF, JSON.stringify(posArr, null, 2), "utf-8");
-                        let st = {
-                            isSimulated: true,
-                            enabled: false,
-                            virtualBalanceUsdt: 10,
-                            startingBalanceUsdt: 10,
-                        };
-                        if (fs.existsSync(futStateF)) {
-                            try {
-                                st = {
-                                    ...st,
-                                    ...JSON.parse(fs.readFileSync(futStateF, "utf-8")),
-                                };
+                        let closeResult = null;
+                        await this.withSimLock(() => {
+                            let latestPos = [];
+                            if (fs.existsSync(futPosF)) {
+                                try {
+                                    latestPos = JSON.parse(fs.readFileSync(futPosF, "utf-8"));
+                                }
+                                catch { }
                             }
-                            catch { }
-                        }
-                        // openFee ya fue descontado al abrir; al cerrar devolvemos margen + grossPnl - exitFee
-                        // así (Balance Final - Balance Antes de Abrir) === netPnl exactamente
-                        st.virtualBalanceUsdt = Number(((st.virtualBalanceUsdt ?? 0) +
-                            pos.marginUsdt +
-                            grossPnl -
-                            exitFee).toFixed(4));
-                        fs.writeFileSync(futStateF, JSON.stringify(st, null, 2), "utf-8");
-                        let tr = [];
-                        if (fs.existsSync(futTradesF)) {
-                            try {
-                                tr = JSON.parse(fs.readFileSync(futTradesF, "utf-8"));
+                            const freshIdx = latestPos.findIndex((p) => (posId && (p.id === posId || p.symbol === posId)) ||
+                                (posSym && p.symbol === posSym));
+                            if (freshIdx === -1)
+                                return; // Ya fue cerrada por el gestor automático (evita doble abono de margen)
+                            const freshPos = latestPos[freshIdx];
+                            latestPos.splice(freshIdx, 1);
+                            fs.writeFileSync(futPosF, JSON.stringify(latestPos, null, 2), "utf-8");
+                            let latestSt = {
+                                isSimulated: true,
+                                enabled: false,
+                                virtualBalanceUsdt: 10,
+                                startingBalanceUsdt: 10,
+                            };
+                            if (fs.existsSync(futStateF)) {
+                                try {
+                                    latestSt = { ...latestSt, ...JSON.parse(fs.readFileSync(futStateF, "utf-8")) };
+                                }
+                                catch { }
                             }
-                            catch { }
+                            latestSt.virtualBalanceUsdt = Number(((latestSt.virtualBalanceUsdt ?? 0) + freshPos.marginUsdt + grossPnl - exitFee).toFixed(4));
+                            fs.writeFileSync(futStateF, JSON.stringify(latestSt, null, 2), "utf-8");
+                            let tr = [];
+                            if (fs.existsSync(futTradesF)) {
+                                try {
+                                    tr = JSON.parse(fs.readFileSync(futTradesF, "utf-8"));
+                                }
+                                catch { }
+                            }
+                            tr.push(closedTrade);
+                            fs.writeFileSync(futTradesF, JSON.stringify(tr, null, 2), "utf-8");
+                            this.persistFuturesSimToCloud();
+                            const remainingLocked = latestPos.reduce((acc, p) => acc + (p.marginUsdt || 0), 0);
+                            closeResult = {
+                                success: true,
+                                closedTrade,
+                                virtualBalanceUsdt: latestSt.virtualBalanceUsdt,
+                                totalEquityUsdt: Number((latestSt.virtualBalanceUsdt + remainingLocked).toFixed(4)),
+                                openPositions: latestPos,
+                            };
+                        });
+                        if (!closeResult) {
+                            res.writeHead(404, { "Content-Type": "application/json" });
+                            res.end(JSON.stringify({
+                                success: false,
+                                error: "La posición ya fue cerrada automáticamente.",
+                            }));
+                            return;
                         }
-                        tr.push(closedTrade);
-                        fs.writeFileSync(futTradesF, JSON.stringify(tr, null, 2), "utf-8");
-                        this.persistFuturesSimToCloud();
                         supabaseDb.recordFuturesTrade(closedTrade).catch(() => { });
-                        const remainingLocked = posArr.reduce((acc, p) => acc + (p.marginUsdt || 0), 0);
-                        const totalEquityUsdt = Number((st.virtualBalanceUsdt + remainingLocked).toFixed(4));
                         res.writeHead(200, {
                             "Content-Type": "application/json; charset=utf-8",
                         });
-                        res.end(JSON.stringify({
-                            success: true,
-                            closedTrade,
-                            virtualBalanceUsdt: st.virtualBalanceUsdt,
-                            totalEquityUsdt,
-                            openPositions: posArr,
-                        }));
+                        res.end(JSON.stringify(closeResult));
                     }
                     catch (e) {
                         res.writeHead(400, { "Content-Type": "application/json" });
