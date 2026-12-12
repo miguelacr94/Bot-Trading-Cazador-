@@ -2547,30 +2547,26 @@ export class DashboardServer {
             trade: closedTrade,
             creditBack: pos.marginUsdt + grossPnl - exitFee,
             reasonLabel: isProfitLock
-              ? "🔒 BREAKEVEN ASEGURADO"
-              : (hitTimeStop ? "⏱️ TIME-STOP ANTI-LATERALIDAD (30m)" : "🛑 STOP-LOSS ATR AUTOMÁTICO"),
+              ? pos.trailingActive
+                ? "🏆 GANANCIA ASEGURADA (+3%+ ROE)"
+                : "🔒 BREAKEVEN ASEGURADO"
+              : hitTimeStop
+                ? "⏱️ TIME-STOP ANTI-LATERALIDAD"
+                : "🛑 STOP-LOSS ATR AUTOMÁTICO",
           });
           dirtyPositions = true;
           continue;
         }
 
-        // 2. Umbrales de Breakeven, Candado +3% ROE y Trailing TP:
-        //    - Micro-Scalp 1m / Manual:
-        //      * +2.0% ROE -> Breakeven (+0.50% ROE asegurado)
-        //      * +3.0% ROE -> Candado +2.5% ROE garantizado + Trailing pegado (0.10% precio)
-        //      * +6.0% ROE -> Límite duro TP (cobra al instante sin arriesgar mechazo de vuelta)
-        const slPctEff =
-          pos.stopLossPct && pos.stopLossPct > 0 ? pos.stopLossPct : 0.8;
-        const slRoeRisk = slPctEff * (pos.leverage || 5) + 0.5;
-        const breakevenTriggerRoe = isFastPos
-          ? 2.0
-          : Math.max(2.5, Number((slRoeRisk * 0.65).toFixed(2)));
-        const trailingTriggerRoe = isFastPos
-          ? 3.0
-          : Math.max(4.5, Number((slRoeRisk * 1.25).toFixed(2)));
+        // 2. Umbrales unificados de Breakeven, Seguro +3% ROE y Trailing TP ("3% o más"):
+        //    * +2.0% ROE -> Breakeven (+0.50% ROE asegurado, ya no puede perder)
+        //    * +3.0% ROE -> Piso duro +3.0% ROE garantizado + Trailing pegado (0.08% precio = 0.40% ROE)
+        //    * +6.0% ROE -> Tope duro Take Profit (cobra al instante sin arriesgar mechazo de vuelta)
+        const breakevenTriggerRoe = 2.0;
+        const trailingTriggerRoe = 3.0;
 
-        // Límite duro de Take Profit en Micro-Scalp (+6.0% ROE neto -> cobra de una vez)
-        if (isFastPos && roePct >= 6.0) {
+        // Límite duro de Take Profit (+6.0% ROE neto -> cobra de una vez)
+        if (roePct >= 6.0) {
           const closedTrade = {
             id: pos.id,
             symbol: pos.symbol,
@@ -2598,10 +2594,10 @@ export class DashboardServer {
           continue;
         }
 
-        // Auto-Breakeven: protege la operación en positivo
+        // Auto-Breakeven: protege la operación en positivo al +2.0% ROE
         if (!pos.breakevenLocked && roePct >= breakevenTriggerRoe) {
           pos.breakevenLocked = true;
-          const beOffset = isFastPos ? 0.002 : 0.003;
+          const beOffset = 0.002;
           pos.stopLossPrice =
             pos.side === "LONG"
               ? pos.entryPrice * (1 + beOffset)
@@ -2611,26 +2607,37 @@ export class DashboardServer {
             `🔒 <b>BREAKEVEN ACTIVADO (SCALPING SIM)</b>\n\n` +
               `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
               `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
-              `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida; meta TP desde +${trailingTriggerRoe.toFixed(1)}% ROE).`,
+              `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida; seguro +3% ROE desde +${trailingTriggerRoe.toFixed(1)}% ROE).`,
           );
         }
 
-        // 3. Trailing Take Profit automático (en Micro-Scalp: al +3.0% ROE asegura piso mínimo +2.5% ROE + callback 0.10%)
-        const cb = isFastPos ? 0.001 : 0.002;
+        // 3. Seguro +3.0% ROE + Trailing Take Profit automático ("3% o más"):
+        //    Al tocar +3.0% ROE, bloquea el piso mínimo en +3.0% ROE neto y deja correr hacia arriba
+        //    con Trailing pegado (0.08% precio = 0.40% ROE) hasta +6.0% ROE máximo.
+        const cb = 0.0008;
         if (!pos.trailingActive && roePct >= trailingTriggerRoe) {
           pos.trailingActive = true;
           pos.peakPrice = curP;
-          pos.trailingStopPrice =
+          // Piso duro +3.0% ROE neto asegurado (+0.70% precio a 5x incluyendo 0.10% de comisiones ida+vuelta)
+          const lockPct = (3.0 / (pos.leverage || 5) + 0.1) / 100;
+          const floorPrice =
+            pos.side === "LONG"
+              ? pos.entryPrice * (1 + lockPct)
+              : pos.entryPrice * (1 - lockPct);
+          pos.stopLossPrice = floorPrice;
+          const rawTrail =
             pos.side === "LONG" ? curP * (1 - cb) : curP * (1 + cb);
-          if (isFastPos) {
-            // Piso duro +2.5% ROE asegurado (+0.60% precio a 5x)
-            const lockPct = (2.5 / (pos.leverage || 5) + 0.1) / 100;
-            pos.stopLossPrice =
-              pos.side === "LONG"
-                ? pos.entryPrice * (1 + lockPct)
-                : pos.entryPrice * (1 - lockPct);
-          }
+          pos.trailingStopPrice =
+            pos.side === "LONG"
+              ? Math.max(rawTrail, floorPrice)
+              : Math.min(rawTrail, floorPrice);
           dirtyPositions = true;
+          notificationsToSend.push(
+            `🎯 <b>SEGURO +3% ROE ACTIVADO (SCALPING SIM)</b>\n\n` +
+              `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
+              `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
+              `• 🛡️ Piso asegurado: <code>$${floorPrice.toFixed(4)}</code> (<b>+3.0% ROE mínimo</b>; sigue subiendo con Trailing hasta +6% ROE).`,
+          );
         } else if (pos.trailingActive) {
           const isNewPeak =
             pos.side === "LONG"
@@ -2638,8 +2645,12 @@ export class DashboardServer {
               : curP < (pos.peakPrice || curP);
           if (isNewPeak) {
             pos.peakPrice = curP;
-            pos.trailingStopPrice =
+            const rawTrail =
               pos.side === "LONG" ? curP * (1 - cb) : curP * (1 + cb);
+            pos.trailingStopPrice =
+              pos.side === "LONG"
+                ? Math.max(rawTrail, pos.stopLossPrice || 0)
+                : Math.min(rawTrail, pos.stopLossPrice || rawTrail);
             dirtyPositions = true;
           } else if (
             pos.trailingStopPrice &&
