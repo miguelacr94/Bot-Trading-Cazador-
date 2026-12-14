@@ -987,9 +987,9 @@
         ? `<span style="color:#34d399; font-weight:700;">✅ Seguro 1 cumplido (${maxDropPct.toFixed(2)}%) · Esperando rebote +${Number(c.requiredBouncePct || 0.4).toFixed(2)}% + 2 velas verdes</span>`
         : `<span style="color:#fcd34d; font-weight:700;">📉 Desde seguro: ${liveDropPct >= 0 ? "+" : ""}${liveDropPct.toFixed(2)}% (máx caída ${maxDropPct.toFixed(2)}% / Meta: -${reqDrop.toFixed(2)}%)</span>`;
       return `<div style="background:rgba(15,23,42,0.82); border:1px solid rgba(139,92,246,0.4); border-radius:8px; padding:10px 12px; font-size:0.78rem; color:#e2e8f0; min-width:255px; flex:1;">
-        <div style="display:flex; justify-content:space-between; font-weight:700; margin-bottom:4px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; font-weight:700; margin-bottom:4px;">
           <span>🛡️ ASEGURADA: ${shortSym}</span>
-          <span style="color:#c4b5fd;">$${Number(c.amountUsdt || 0).toFixed(2)} USDT</span>
+          <button type="button" onclick="window.openManualBuyModal('${c.symbol}', ${curP}, 0, ${Math.abs(Math.min(0, liveDropPct)).toFixed(2)})" style="background:linear-gradient(135deg,#10b981,#059669); color:#fff; border:none; border-radius:6px; padding:3px 9px; font-size:0.72rem; font-weight:800; cursor:pointer;">🛒 Comprar</button>
         </div>
         <div style="font-size:0.73rem; color:#94a3b8; margin-bottom:4px;">Seguro inicial: <b>$${capP}</b> · Vivo: <b>$${curP}</b> · Piso: <b>$${lowP}</b></div>
         <div style="height:5px; background:rgba(148,163,184,0.2); border-radius:999px; overflow:hidden; margin-bottom:5px;">

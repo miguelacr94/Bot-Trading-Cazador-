@@ -5493,8 +5493,21 @@ export class TrailingMasterBot {
           cvdPct: 55
         });
         if (pauseState.paused && !isAtypicalCrashCandidate) {
+          // 🛡️ SEGURO DOBLE VIRTUAL AUN EN PAUSA:
+          // No compra automáticamente en hora pausa, pero SÍ asegura virtualmente la moneda cuando está
+          // sobrevendida (RSI <= 34) o da rebote (>= 0.25%), para que el usuario vea en la interfaz cuánto
+          // ha bajado desde que se aseguró y decida si comprar manualmente.
+          if ((w.rsi && w.rsi <= 34) || bounce >= 0.25) {
+            await this.registerShadowCapture(
+              sym,
+              cur,
+              Math.max(12, Math.floor(botAvailableUsdt || 15)),
+              `🛡️ Seguro Virtual en Pausa (RSI ${(w.rsi || 0).toFixed(1)})`,
+              strat
+            );
+          }
           if (bounce >= 0.35) {
-            console.log(`${pauseState.reason} [${sym} caída -${effectiveDropSoFar.toFixed(2)}%, RSI ${(w.rsi || 40).toFixed(1)} no califica como Evento Atípico >= -5.8% / RSI <= 26].`);
+            console.log(`${pauseState.reason} [${sym} caída -${effectiveDropSoFar.toFixed(2)}%, RSI ${(w.rsi || 40).toFixed(1)} — asegurada virtualmente para monitoreo].`);
           }
           continue;
         }
@@ -5547,8 +5560,18 @@ export class TrailingMasterBot {
         // Esperar y acumular liquidez hasta reunir al menos $35 USDT (idealmente $50 - $100 USDT) para disparar con fuerza.
         const minBlockToOpenNewCoin = 35.0;
         if (effectiveSpendable < minBlockToOpenNewCoin) {
+          // Aunque el saldo esté debajo del bloque $35, SÍ aseguramos virtualmente la moneda para medir su caída en vivo
+          if ((w.rsi && w.rsi <= 34) || bounce >= reqBounce) {
+            await this.registerShadowCapture(
+              sym,
+              cur,
+              Math.max(12, Math.floor(botAvailableUsdt || 15)),
+              `🛡️ Seguro Virtual (Saldo $${effectiveSpendable.toFixed(2)} — listo para decisión manual)`,
+              strat
+            );
+          }
           if (bounce >= reqBounce) {
-            console.log(`🏦 [BÓVEDA ACUMULADORA $100: ${sym}] Saldo libre ($${effectiveSpendable.toFixed(2)} USDT) retenido. Acumulando ventas hasta reunir bloque mínimo de $${minBlockToOpenNewCoin}–$100 USDT (evitando micro-compras).`);
+            console.log(`🏦 [BÓVEDA ACUMULADORA $100: ${sym}] Saldo libre ($${effectiveSpendable.toFixed(2)} USDT) retenido. Asegurada virtualmente en Seguro Doble para seguimiento.`);
           }
           continue;
         }
