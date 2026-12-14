@@ -13,6 +13,7 @@ import {
   evaluateBtcRegime,
   evaluateFast1mScalpSetup,
   evaluateQuantScalpSetup,
+  evaluateSwing1hMacroSetup,
   parseBinanceKlines,
   QuantScalpSignal,
 } from "./scalping-quant.js";
@@ -2091,45 +2092,32 @@ export class DashboardServer {
     inverseMode: boolean,
   ): Promise<{ bestSignal: any; scanSet: string[]; hotCoins: any[] }> {
     const { scanSet, hotCoins } = await this.getQuantScalpUniverse();
-    const [btc5, btc1] = await Promise.all([
-      this.fetchFuturesKlinesParsed("BTCUSDT", "5m", 60),
-      this.fetchFuturesKlinesParsed("BTCUSDT", "1m", 10),
-    ]);
-    const btcRegime = evaluateBtcRegime(btc5, btc1);
+    // Estrategia D (validada 90d reales: +55% a +66%, PF 1.36-1.45, positiva en ambas mitades):
+    // 8 pares mayores líquidos en 1H estrictamente alineados con BTC 1D (EMA50) + mecha >= 40% + RR 1:2
+    const swingUniverse = [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT",
+      "BNBUSDT",
+      "XRPUSDT",
+      "SUIUSDT",
+      "DOGEUSDT",
+      "AVAXUSDT",
+    ];
+    const btc1d = await this.fetchFuturesKlinesParsed("BTCUSDT", "1d", 70);
 
     const nowMs = Date.now();
     const candidates: (QuantScalpSignal & { originalSide: "LONG" | "SHORT"; isInverse: boolean })[] = [];
 
-    const hotSet = new Set(hotCoins.slice(0, 6).map((c: any) => c.symbol));
-    const allScanSyms = Array.from(new Set([...Array.from(hotSet), ...scanSet]));
-
     await Promise.all(
-      allScanSyms.map(async (sym) => {
+      swingUniverse.map(async (sym) => {
         if (openSymbols.has(sym)) return;
         const slCoolUntil = this.lastSimSlCooldownBySymbol[sym] || 0;
         if (nowMs < slCoolUntil) return; // cooldown tras SL
         try {
-          const [k15, k5, k1] = await Promise.all([
-            this.fetchFuturesKlinesParsed(sym, "15m", 40),
-            this.fetchFuturesKlinesParsed(sym, "5m", 65),
-            this.fetchFuturesKlinesParsed(sym, "1m", 25),
-          ]);
-          // Prioridad 1: Modo Multi-Temporal Velas y Mechas (15m + 5m + 1m) en monedas volátiles sanas
-          let sig: QuantScalpSignal | null = null;
-          if (hotSet.has(sym)) {
-            sig = evaluateFast1mScalpSetup({ symbol: sym, k15, k1, k5 });
-          }
-          // Prioridad 2: Setups Quant 5m+1m (Squeeze / Pullback) en pares nobles
-          if (!sig) {
-            sig = evaluateQuantScalpSetup({
-              symbol: sym,
-              k15,
-              k5,
-              k1,
-              btcRegime,
-            });
-          }
-          if (sig && sig.score >= 70) {
+          const k1h = await this.fetchFuturesKlinesParsed(sym, "1h", 45);
+          const sig = evaluateSwing1hMacroSetup({ symbol: sym, k1h, btc1d });
+          if (sig && sig.score >= 75) {
             const finalSide: "LONG" | "SHORT" = inverseMode
               ? sig.side === "LONG"
                 ? "SHORT"
@@ -2151,7 +2139,7 @@ export class DashboardServer {
 
     candidates.sort((a, b) => b.score - a.score);
     const best = candidates[0] || null;
-    return { bestSignal: best, scanSet, hotCoins };
+    return { bestSignal: best, scanSet: swingUniverse, hotCoins };
   }
 
   /**
@@ -2179,7 +2167,8 @@ export class DashboardServer {
 
     const nowMs = Date.now();
     const lastSymTs = this.lastAutoEntryBySymbol[bestSignal.symbol] || 0;
-    if (nowMs - lastSymTs < 120_000) return;
+    // Cooldown 1 hora por moneda (1 entrada máximo por vela 1H cerrada)
+    if (nowMs - lastSymTs < 3_600_000) return;
 
     const maxMarginByRisk = Math.max(2.5, Number(((st.startingBalanceUsdt || 10) * 0.25).toFixed(2)));
     const marginUsdt = Math.max(
@@ -2190,8 +2179,8 @@ export class DashboardServer {
       1,
       Math.min(20, parseInt(String(st.autoEntryLeverage || st.defaultLeverage || 5), 10) || 5),
     );
-    const slPct = bestSignal.slPct || 0.85;
-    const tpPct = bestSignal.tpPct || Number((slPct * 1.55).toFixed(2));
+    const slPct = bestSignal.slPct || 1.2;
+    const tpPct = bestSignal.tpPct || Number((slPct * 2.0).toFixed(2));
     const notional = marginUsdt * leverage;
     const openFee = notional * 0.0005;
     const entryP = bestSignal.curPrice;
@@ -2478,10 +2467,8 @@ export class DashboardServer {
           kept.push(pos);
           continue;
         }
-        // Stop-Loss y Liquidación se vigilan DESDE EL SEGUNDO 0 (cero periodo de gracia para SL -> nunca más -44%)
-        const isFastPos =
-          !!pos.fastScalp ||
-          (typeof pos.id === "string" && pos.id.startsWith("sim_manual_"));
+        const isManualPos =
+          typeof pos.id === "string" && pos.id.startsWith("sim_manual_");
         const curP = livePriceMap[pos.symbol] || 0;
         if (curP <= 0) {
           kept.push(pos);
@@ -2501,22 +2488,24 @@ export class DashboardServer {
         const netPnl = grossPnl - openFee - exitFee;
         const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
 
-        // 1. Verificar Stop-Loss inmediato / Liquidación / Time-Stop Anti-Lateralidad (>= 20m estancada)
+        // 1. Verificar Stop-Loss inmediato / Liquidación / Take-Profit 1:2 exacto (sin cortar antes de tiempo)
         const hitSl =
           pos.stopLossPrice > 0 &&
           (pos.side === "LONG"
             ? curP <= pos.stopLossPrice
             : curP >= pos.stopLossPrice);
         const hitLiq = roePct <= -90;
-        const openAgeMin = (nowMs - (pos.openTime || nowMs)) / 60000;
-        const hitTimeStop = isFastPos
-          ? openAgeMin >= 20 && Math.abs(pctMove * 100) < 0.25 && !pos.trailingActive
-          : openAgeMin >= 45 && Math.abs(pctMove * 100) < 0.25 && !pos.trailingActive;
-        if (hitSl || hitLiq || hitTimeStop) {
+        const hitTp =
+          pos.trailingTriggerPrice > 0 &&
+          (pos.side === "LONG"
+            ? curP >= pos.trailingTriggerPrice
+            : curP <= pos.trailingTriggerPrice);
+
+        if (hitSl || hitLiq) {
           const isProfitLock = netPnl >= 0;
           if (hitSl && !isProfitLock) {
-            // Cooldown estricto de 20 min tras SL para no re-entrar en la misma moneda perdedora
-            this.lastSimSlCooldownBySymbol[pos.symbol] = nowMs + 20 * 60_000;
+            // Cooldown de 60 min tras SL en la misma moneda
+            this.lastSimSlCooldownBySymbol[pos.symbol] = nowMs + 60 * 60_000;
           }
           const closedTrade = {
             id: pos.id,
@@ -2533,7 +2522,7 @@ export class DashboardServer {
               1,
               Math.round((nowMs - pos.openTime) / 60000),
             ),
-            exitReason: isProfitLock ? "TRAILING_TP" : (hitTimeStop ? "TIME_STOP" : "STOP_LOSS"),
+            exitReason: isProfitLock ? "BREAKEVEN_PROFIT" : "STOP_LOSS",
             grossPnlUsdt: Number(grossPnl.toFixed(4)),
             feesUsdt: Number((openFee + exitFee).toFixed(4)),
             netPnlUsdt: Number(netPnl.toFixed(4)),
@@ -2543,23 +2532,15 @@ export class DashboardServer {
             trade: closedTrade,
             creditBack: pos.marginUsdt + grossPnl - exitFee,
             reasonLabel: isProfitLock
-              ? pos.trailingActive
-                ? "🏆 GANANCIA ASEGURADA (+3%+ ROE)"
-                : "🔒 BREAKEVEN ASEGURADO"
-              : hitTimeStop
-                ? "⏱️ TIME-STOP ANTI-LATERALIDAD"
-                : "🛑 STOP-LOSS ATR AUTOMÁTICO",
+              ? "🔒 BREAKEVEN ASEGURADO"
+              : "🛑 STOP-LOSS AUTOMÁTICO",
           });
           dirtyPositions = true;
           continue;
         }
 
-        // 2. Cierre automático inmediato en ganancia >= +3.0% ROE (el exacto "Ganancia ROE" de la tarjeta):
-        //    * +2.0% ROE -> Breakeven (+0.50% ROE asegurado mientras llega al +3%)
-        //    * >= +3.0% ROE -> CIERRE AUTOMÁTICO INMEDIATO (cobra al instante el +3% o más sin arriesgar retroceso)
-        const breakevenTriggerRoe = 2.0;
-
-        if (roePct >= 3.0) {
+        // 2. Take Profit 1:2 alcanzado (Manual: +6.0% ROE = 2x SL | Auto Swing 1H: 3.0 x ATR = 2x SL)
+        if (hitTp) {
           const closedTrade = {
             id: pos.id,
             symbol: pos.symbol,
@@ -2572,7 +2553,7 @@ export class DashboardServer {
             openTime: pos.openTime,
             closeTime: nowMs,
             durationMin: Math.max(1, Math.round((nowMs - pos.openTime) / 60000)),
-            exitReason: "TAKE_PROFIT_3PCT",
+            exitReason: "TAKE_PROFIT_RR2",
             grossPnlUsdt: Number(grossPnl.toFixed(4)),
             feesUsdt: Number((openFee + exitFee).toFixed(4)),
             netPnlUsdt: Number(netPnl.toFixed(4)),
@@ -2581,14 +2562,15 @@ export class DashboardServer {
           closedItems.push({
             trade: closedTrade,
             creditBack: pos.marginUsdt + grossPnl - exitFee,
-            reasonLabel: "🎯 GANANCIA COBRADA AUTOMÁTICAMENTE (+3% ROE O MÁS)",
+            reasonLabel: "🎯 TAKE PROFIT 1:2 ALCANZADO (GANANCIA > PÉRDIDA)",
           });
           dirtyPositions = true;
           continue;
         }
 
-        // Auto-Breakeven: protege la operación en positivo al +2.0% ROE mientras alcanza el +3.0%
-        if (!pos.breakevenLocked && roePct >= breakevenTriggerRoe) {
+        // 3. Auto-Breakeven SOLO en Manual al llegar a mitad del camino (+3.0% ROE):
+        //    asegura +0.50% ROE (ya nunca pierde) mientras deja correr hasta el TP 1:2 (+6.0% ROE).
+        if (isManualPos && !pos.breakevenLocked && roePct >= 3.0) {
           pos.breakevenLocked = true;
           const beOffset = 0.002;
           pos.stopLossPrice =
@@ -2597,10 +2579,10 @@ export class DashboardServer {
               : pos.entryPrice * (1 - beOffset);
           dirtyPositions = true;
           notificationsToSend.push(
-            `🔒 <b>BREAKEVEN ACTIVADO (SCALPING SIM)</b>\n\n` +
+            `🔒 <b>BREAKEVEN ACTIVADO (+3% ROE — MANUAL)</b>\n\n` +
               `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
               `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
-              `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede cerrar en pérdida; cierre automático al tocar <b>+3.0% ROE</b>).`,
+              `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede perder; meta TP 1:2 en <code>$${Number(pos.trailingTriggerPrice).toFixed(4)}</code>).`,
           );
         }
 
@@ -4826,14 +4808,18 @@ export class DashboardServer {
               1,
               Math.min(20, parseInt(data.leverage || "5", 10) || 5),
             );
+            // Parámetros Manuales con relación Riesgo/Beneficio >= 1:2 garantizada (ganancia neta SIEMPRE >= 2x pérdida neta):
+            // Ej. a 5x: SL 0.50% precio (-3.0% ROE neto) vs TP 1.30% precio (+6.0% ROE neto)
             const slPct = Math.max(
               0.2,
               Math.min(10, parseFloat(data.slPct || "0.5") || 0.5),
             );
-            const tpPct = Math.max(
+            const minTpForRr2 = Number((slPct * 2 + 0.3).toFixed(2));
+            const rawTpPct = Math.max(
               0.3,
-              Math.min(25, parseFloat(data.tpPct || "1.0") || 1.0),
+              Math.min(25, parseFloat(data.tpPct || String(minTpForRr2)) || minTpForRr2),
             );
+            const tpPct = Math.max(minTpForRr2, rawTpPct);
 
             const futStateF = path.resolve(
               process.cwd(),

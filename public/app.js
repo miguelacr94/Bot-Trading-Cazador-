@@ -4912,7 +4912,7 @@
       const marginUsdt = parseFloat(document.getElementById("scalp-margin")?.value || "2.5");
       const leverage = parseInt(document.getElementById("scalp-lev")?.value || "5", 10);
       const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.5");
-      const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "1.0");
+      const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "1.3");
       try {
         const res = await fetch("/api/futures/sim-manual-open", {
           method: "POST",
@@ -4950,8 +4950,8 @@
         try {
           const marginUsdt = parseFloat(document.getElementById("scalp-margin")?.value || "2.5");
           const leverage = parseInt(document.getElementById("scalp-lev")?.value || "5", 10);
-          const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.6");
-          const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "1.2");
+          const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.5");
+          const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "1.3");
           const res = await fetch("/api/futures/sim-auto-entry", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
