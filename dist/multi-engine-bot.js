@@ -1522,18 +1522,13 @@ export class TrailingMasterBot {
                     const amountToUse = this.calculateSessionLotSize(candidate.symbol, effectiveSpendable, sessionPlan.lotFractionPct, strat, 1, candidate.rsi15m, candidate.coinRange24hPct, Math.max(Math.abs(candidate.benchDropPct), upsideGap));
                     if (amountToUse >= this.minUsdtToTrade) {
                         const sourceDesc = `Agente Trader IA (${dayStr}: -${candidate.drop24hPct.toFixed(2)}% 24h / ${candidate.benchDropPct.toFixed(2)}% vs viernes, RSI ${candidate.rsi15m.toFixed(1)})`;
-                        const ok = await this.executeSmartBuy(candidate.symbol, amountToUse, sourceDesc, strat, {
+                        // 🛡️🛡️ SEGURO DOBLE OBLIGATORIO: primero asegura la captura virtual y espera caída -2% a -3.5% antes de comprar de verdad
+                        await this.registerShadowCapture(candidate.symbol, candidate.curPrice, amountToUse, sourceDesc, strat, {
                             coinRange24hPct: candidate.coinRange24hPct,
                             upsideGapPct: upsideGap,
                             convictionTier: "MAXIMA_BRECHA"
                         });
-                        if (ok) {
-                            executedSymbol = candidate.symbol;
-                            executedAmountUsdt = amountToUse;
-                            this.buyWatches.delete(candidate.symbol);
-                            this.saveBuyWatches();
-                            break;
-                        }
+                        break;
                     }
                 }
             }
@@ -2446,16 +2441,8 @@ export class TrailingMasterBot {
             const best = candidates[0];
             const sniperAmount = Math.min(30, Math.max(12, Math.floor(freeUsdt * 0.30 * 100) / 100));
             this.lastPanicSniperAlertTime = now;
-            console.log(`🎯 [FRANCOTIRADOR PÁNICO AUTO] Ejecutando entrada quirúrgica en ${best.sym} ($${sniperAmount.toFixed(2)} USDT | RSI ${best.rsi15.toFixed(1)} | CVD ${best.cvd10.toFixed(0)}%)...`);
-            const bought = await this.executeSmartBuy(best.sym, sniperAmount, "🎯 Francotirador Rebote en Pánico AUTO (Meta +2.5%→+5% | SL -2.5%)", "panic_bounce_sniper", { customMinGainPct: 2.5, containmentStopLossPct: 2.5, customCallbackPct: 0.5 });
-            if (bought) {
-                await this.notifier.send(`🎯 <b>[FRANCOTIRADOR EN PÁNICO: COMPRA AUTOMÁTICA]</b>\n\n` +
-                    `• <b>Moneda:</b> <b>${best.sym}</b> a $${fmtPrice(best.curPrice)}\n` +
-                    `• 💵 <b>Lote protegido (30%):</b> $${sniperAmount.toFixed(2)} USDT\n` +
-                    `• 📊 <b>Señal de giro:</b> RSI 15m ${best.rsi15.toFixed(1)} | Vela verde (+${best.bounceFromLowPct.toFixed(2)}% desde piso) | CVD Compras ${best.cvd10.toFixed(0)}%\n` +
-                    `• 🎯 <b>Meta corta:</b> +2.5% (Trailing 0.5% hacia +5%+)\n` +
-                    `• 🛡️ <b>Stop-Loss estricto:</b> -2.5% (cierre vela 15m)`);
-            }
+            console.log(`🛡️ [FRANCOTIRADOR PÁNICO -> SEGURO DOBLE] Asegurando captura virtual en ${best.sym} a $${fmtPrice(best.curPrice)} ($${sniperAmount.toFixed(2)} USDT | RSI ${best.rsi15.toFixed(1)} | CVD ${best.cvd10.toFixed(0)}%). Esperando caída -2% a -3% antes de compra real...`);
+            await this.registerShadowCapture(best.sym, best.curPrice, sniperAmount, "🎯 Francotirador Rebote en Pánico (Seguro Doble -2% a -3%)", "panic_bounce_sniper", { customMinGainPct: 2.5, containmentStopLossPct: 2.5, customCallbackPct: 0.5 });
         }
         catch (e) {
             console.error("Error en scanPanicBounceSniper:", e.message);
@@ -2626,8 +2613,9 @@ export class TrailingMasterBot {
         catch { }
         const newsRisk = this.macroNewsState || this.controls.strategySettings?.macroNewsState;
         const cautionBoost = newsRisk?.riskLevel === "CAUTELA" ? 1.15 : 1.0;
-        const requiredDropPct = Number(Math.max(1.2, Math.min(3.8, range24hPct * 0.28 * cautionBoost)).toFixed(2));
-        const requiredBouncePct = Number(Math.max(0.30, Math.min(1.00, atr15mPct * 0.65)).toFixed(2));
+        // Seguro Doble estricto: mínimo -2.0% hasta -3.5% de caída desde la captura inicial antes de comprar de verdad
+        const requiredDropPct = Number(Math.max(2.0, Math.min(3.5, range24hPct * 0.32 * cautionBoost)).toFixed(2));
+        const requiredBouncePct = Number(Math.max(0.35, Math.min(1.00, atr15mPct * 0.65)).toFixed(2));
         const now = Date.now();
         this.controls.strategySettings.shadowCaptures[symbol] = {
             symbol,
@@ -7087,13 +7075,13 @@ export class TrailingMasterBot {
         const amountToUse = Math.min(gridPoolUsdt, Math.max(35, Math.min(50, gridPoolUsdt * 0.50)));
         if (amountToUse < 35)
             return false;
-        console.log(`🌐 [MICRO-GRID CALIBRADO] Entrada en ${best.sym}: precio ${best.curPrice} cerca de base ${best.min6h} (Canal ${best.channelRangePct.toFixed(2)}% | Brecha +${best.upsideGapPct.toFixed(2)}% | RSI ${best.rsi.toFixed(1)} | Inversión ${amountToUse.toFixed(2)} USDT)`);
-        const ok = await this.executeSmartBuy(best.sym, amountToUse, `Micro-Grid Canal Lateral (${best.channelRangePct.toFixed(2)}% | Brecha +${best.upsideGapPct.toFixed(2)}%)`, "micro_grid", {
+        console.log(`🛡️ [MICRO-GRID -> SEGURO DOBLE] Asegurando captura virtual en ${best.sym} a ${best.curPrice} (esperando caída -2% a -3.5% antes de comprar $${amountToUse.toFixed(2)} USDT)`);
+        await this.registerShadowCapture(best.sym, best.curPrice, amountToUse, `Micro-Grid Canal Lateral (${best.channelRangePct.toFixed(2)}% | Brecha +${best.upsideGapPct.toFixed(2)}%)`, "micro_grid", {
             coinRange24hPct: best.channelRangePct,
             upsideGapPct: best.upsideGapPct,
             customMinGainPct: 0.72
         });
-        return ok;
+        return false;
     }
     async evaluateCazadorWeekend(usdt, activeSymbols) {
         if (!this.controls.strategies.cazador_weekend || !this.isWeekendWindow())

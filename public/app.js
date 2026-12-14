@@ -979,16 +979,22 @@
       const capP = Number(c.capturePrice || 0);
       const lowP = Number(c.lowestPrice || capP);
       const curP = Number(c.curPrice || capP);
-      const dropPct = capP > 0 ? ((lowP - capP) / capP) * 100 : 0;
+      const liveDropPct = capP > 0 ? ((curP - capP) / capP) * 100 : 0;
+      const maxDropPct = capP > 0 ? ((lowP - capP) / capP) * 100 : 0;
+      const reqDrop = Number(c.requiredDropPct || 2.0);
+      const progressPct = Math.min(100, Math.max(0, (Math.abs(Math.min(0, maxDropPct)) / reqDrop) * 100));
       const statusHtml = c.dropReached
-        ? `<span style="color:#34d399; font-weight:700;">🛡️ Descuento cumplido (${dropPct.toFixed(2)}%) · Esperando rebote +${Number(c.requiredBouncePct || 0.4).toFixed(2)}% + 2 velas verdes</span>`
-        : `<span style="color:#fcd34d;">📉 Caída actual: ${dropPct.toFixed(2)}% / Req: -${Number(c.requiredDropPct || 2.0).toFixed(2)}%</span>`;
-      return `<div style="background:rgba(15,23,42,0.75); border:1px solid rgba(139,92,246,0.3); border-radius:8px; padding:8px 12px; font-size:0.78rem; color:#e2e8f0; min-width:240px; flex:1;">
+        ? `<span style="color:#34d399; font-weight:700;">✅ Seguro 1 cumplido (${maxDropPct.toFixed(2)}%) · Esperando rebote +${Number(c.requiredBouncePct || 0.4).toFixed(2)}% + 2 velas verdes</span>`
+        : `<span style="color:#fcd34d; font-weight:700;">📉 Desde seguro: ${liveDropPct >= 0 ? "+" : ""}${liveDropPct.toFixed(2)}% (máx caída ${maxDropPct.toFixed(2)}% / Meta: -${reqDrop.toFixed(2)}%)</span>`;
+      return `<div style="background:rgba(15,23,42,0.82); border:1px solid rgba(139,92,246,0.4); border-radius:8px; padding:10px 12px; font-size:0.78rem; color:#e2e8f0; min-width:255px; flex:1;">
         <div style="display:flex; justify-content:space-between; font-weight:700; margin-bottom:4px;">
-          <span>📸 ${shortSym}</span>
+          <span>🛡️ ASEGURADA: ${shortSym}</span>
           <span style="color:#c4b5fd;">$${Number(c.amountUsdt || 0).toFixed(2)} USDT</span>
         </div>
-        <div style="font-size:0.73rem; color:#94a3b8; margin-bottom:3px;">Captura: $${capP} · Actual: $${curP} · Piso: $${lowP}</div>
+        <div style="font-size:0.73rem; color:#94a3b8; margin-bottom:4px;">Seguro inicial: <b>$${capP}</b> · Vivo: <b>$${curP}</b> · Piso: <b>$${lowP}</b></div>
+        <div style="height:5px; background:rgba(148,163,184,0.2); border-radius:999px; overflow:hidden; margin-bottom:5px;">
+          <div style="height:100%; width:${progressPct.toFixed(0)}%; background:${c.dropReached ? "#34d399" : "#a78bfa"};"></div>
+        </div>
         <div style="font-size:0.73rem;">${statusHtml}</div>
       </div>`;
     }).join("");
@@ -1038,6 +1044,18 @@
     const vedaPill = $("friday-benchmark-veda-pill");
     const badge = $("friday-benchmark-badge");
     if (!box || !container) return;
+
+    // Visible SOLO sábados y domingos (hora Colombia). Días de semana oculto.
+    const coWeekday = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Bogota",
+      weekday: "short",
+    }).format(new Date());
+    const isWeekendCol = coWeekday === "Sat" || coWeekday === "Sun";
+    if (!isWeekendCol) {
+      box.style.display = "none";
+      return;
+    }
+    box.style.display = "block";
 
     if (!bench || !bench.items || bench.items.length === 0) {
       // Fallback a currentRangesData si aún no cargó el bloque
