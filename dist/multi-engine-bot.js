@@ -7868,21 +7868,22 @@ export class TrailingMasterBot {
                         : `Reserva horaria activa (${sessionPlan.sessionTitle})`);
                 await this.scanPauseOpportunitiesForTelegram(botSpendableUsdt, activeSymbols, limitMsg);
             }
+            // 📸 SIEMPRE actualizar Capturas Virtuales (Seguro Doble) y vigilar buyWatches para asegurar monedas en la interfaz
+            // aunque el saldo efectivo esté recortado por CAUTELA o pausa (sin comprar si no hay saldo suficiente).
+            const rawEffectiveSpendable = Math.floor(botSpendableUsdt * newsLotMult * 100) / 100;
+            let bought = false;
+            if (uniqueActiveCount < maxUniqueCoins) {
+                bought = await this.evaluateShadowCaptures(newsBlocksBuys ? 0 : rawEffectiveSpendable, activeSymbols);
+            }
+            if (!bought && this.controls.strategies.trailing_rebound && uniqueActiveCount < maxUniqueCoins && this.buyWatches.size > 0) {
+                bought = await this.checkBuyWatches(newsBlocksBuys ? 0 : rawEffectiveSpendable);
+            }
             if (!newsBlocksBuys && botSpendableUsdt >= this.minUsdtToTrade && !this.pendingOpportunity) {
-                const effectiveBotSpendable = Math.floor(botSpendableUsdt * newsLotMult * 100) / 100;
+                const effectiveBotSpendable = rawEffectiveSpendable;
                 const secondaryPoolUsdt = Math.max(0, Math.round(sessionPlan.spendableUsdt * newsLotMult * 100) / 100);
                 // Prioridad 0: Memoria de Recuperación Post-Stop-Loss (recompra más abajo o rebote en V)
-                let bought = false;
-                if (uniqueActiveCount < maxUniqueCoins && effectiveBotSpendable >= this.minUsdtToTrade) {
-                    bought = await this.checkLossRecoveryOpportunities(effectiveBotSpendable, activeSymbols);
-                }
-                // Prioridad 0.5: 📸 Evaluar Capturas Virtuales en vivo (Seguro Doble Dinámico)
                 if (!bought && uniqueActiveCount < maxUniqueCoins && effectiveBotSpendable >= this.minUsdtToTrade) {
-                    bought = await this.evaluateShadowCaptures(effectiveBotSpendable, activeSymbols);
-                }
-                // Prioridad 1: Cacería Quirúrgica de Rebote (en Hora Pausa solo dispara si se activa isAtypicalMarketException)
-                if (!bought && this.controls.strategies.trailing_rebound && uniqueActiveCount < maxUniqueCoins && this.buyWatches.size > 0 && secondaryPoolUsdt >= this.minUsdtToTrade) {
-                    bought = await this.checkBuyWatches(effectiveBotSpendable);
+                    bought = await this.checkLossRecoveryOpportunities(effectiveBotSpendable, activeSymbols);
                 }
                 // Prioridad 1.5: Motor de Pullback en Tendencia Alcista (captura rallies en V en el primer descanso sano sin esperar piso 24h)
                 // Decisión dinámica del Agente IA: si hay rally alcista fuerte (BTC >= +4% en 24h y sin PANICO_MACRO), anula la pausa horaria automáticamente.
