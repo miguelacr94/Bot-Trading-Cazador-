@@ -1815,7 +1815,7 @@ export class TrailingMasterBot {
           candidate.qualifiesToBuy &&
           (candidate.symbol === "BTCUSDT" || btcAnchor.ok) &&
           uniqueActiveCount < maxUniqueCoins &&
-          botSpendableUsdt >= 35 &&
+          botSpendableUsdt >= this.minUsdtToTrade &&
           !this.pendingOpportunity
         ) {
           const effectiveSpendable = (floorWin.active || isWeekend)
@@ -3341,7 +3341,7 @@ export class TrailingMasterBot {
       }
 
       // Prohibido abrir micro-operaciones: exigir bloque mínimo de $35 USDT (priorizando $50-$100 en Hora Piso)
-      if (usdt < 35) return false;
+      if (usdt < this.minUsdtToTrade) return false;
 
       // Filtro Macro y Reloj Estadístico (18 semanas Binance)
       const macro = await this.getLiveMacroRegime();
@@ -4017,7 +4017,9 @@ export class TrailingMasterBot {
         // Prohibido activar candados con ganancias microscópicas (< +0.80% bruto) que vendan por centavos ($0.004 - $0.03).
         // Solo se arma cuando la posición ya superó >= +0.82% bruto (garantizando un piso mínimo de +0.58% bruto / ~+0.38% neto real).
         const cloudMinGain = this.controls.strategySettings?.symbolMinGains?.[actualSymbol];
-        const effectiveCustomMinGain = pos.customMinGainPct || (typeof cloudMinGain === "number" && cloudMinGain > 0 ? cloudMinGain : undefined);
+        const rawCustomMinGain = pos.customMinGainPct || (typeof cloudMinGain === "number" && cloudMinGain > 0 ? cloudMinGain : undefined);
+        // Meta ágil en Spot: máximo +1.50% para activar Trailing y no dejar escapar rebotes cortos en mercado bajista
+        const effectiveCustomMinGain = rawCustomMinGain ? Math.min(1.50, rawCustomMinGain) : undefined;
         const currentPeakGain = pos.highestPrice > pos.buyPrice
           ? Math.max(gainPct, ((pos.highestPrice - pos.buyPrice) / pos.buyPrice) * 100)
           : gainPct;
@@ -5549,16 +5551,19 @@ export class TrailingMasterBot {
             : (isMemeCoin ? 0.35 : 0.28));
 
         const floorState = this.isHistoricalFloorWindow();
-        const effectiveSpendable = (floorState.active || (strat === "cazador_weekend" && this.isWeekendWindow()))
+        const rawEffectiveSpendableWatch = (floorState.active || (strat === "cazador_weekend" && this.isWeekendWindow()))
           ? Math.max(sessionPlan.spendableUsdt, botAvailableUsdt * 0.95)
           : (pauseState.paused && isAtypicalCrashCandidate
             ? Math.max(sessionPlan.spendableUsdt, botAvailableUsdt * 0.40)
             : sessionPlan.spendableUsdt);
+        // Si al dividir el saldo libre queda menor al mínimo requerido ($12), NO dividirlo: tomar el saldo libre completo
+        const effectiveSpendable =
+          rawEffectiveSpendableWatch < this.minUsdtToTrade && botAvailableUsdt >= this.minUsdtToTrade
+            ? Math.floor(botAvailableUsdt * 0.98 * 100) / 100
+            : rawEffectiveSpendableWatch;
 
-        // 🎯 PROTECCIÓN DE BLOQUE $100 USDT (PROHIBIDO PICOTEAR MIGAJAS DE $12 - $25 USDT):
-        // Si en la billetera solo hay $13 o $17 USDT (producto de una venta pequeña), NO gastarlos en abrir otra moneda diminuta.
-        // Esperar y acumular liquidez hasta reunir al menos $35 USDT (idealmente $50 - $100 USDT) para disparar con fuerza.
-        const minBlockToOpenNewCoin = 35.0;
+        // Bloque mínimo destrabado al mínimo operativo real de Binance ($12 USDT)
+        const minBlockToOpenNewCoin = this.minUsdtToTrade;
         if (effectiveSpendable < minBlockToOpenNewCoin) {
           // Aunque el saldo esté debajo del bloque $35, SÍ aseguramos virtualmente la moneda para medir su caída en vivo
           if ((w.rsi && w.rsi <= 34) || bounce >= reqBounce) {
@@ -7768,7 +7773,7 @@ export class TrailingMasterBot {
   async evaluateMicroGrid(usdt: number, activeSymbols: Set<string>): Promise<boolean> {
     if (!this.controls.strategies.micro_grid) return false;
     if (this.pendingOpportunity) return false;
-    if (usdt < 35) return false;
+    if (usdt < this.minUsdtToTrade) return false;
 
     const pauseWin = this.isHistoricalPauseWindow();
     if (pauseWin.paused) return false;
@@ -7835,8 +7840,8 @@ export class TrailingMasterBot {
 
     const sessionPlan = this.lastSessionPlan || this.getSessionLiquidityPlan(usdt);
     const gridPoolUsdt = Math.max(sessionPlan.spendableUsdt || 0, usdt);
-    const amountToUse = Math.min(gridPoolUsdt, Math.max(35, Math.min(50, gridPoolUsdt * 0.50)));
-    if (amountToUse < 35) return false;
+    const amountToUse = Math.min(gridPoolUsdt, Math.max(this.minUsdtToTrade, Math.min(50, gridPoolUsdt * 0.50)));
+    if (amountToUse < this.minUsdtToTrade) return false;
 
     console.log(`🛡️ [MICRO-GRID -> SEGURO DOBLE] Asegurando captura virtual en ${best.sym} a ${best.curPrice} (esperando caída -2% a -3.5% antes de comprar $${amountToUse.toFixed(2)} USDT)`);
     await this.registerShadowCapture(best.sym, best.curPrice, amountToUse, `Micro-Grid Canal Lateral (${best.channelRangePct.toFixed(2)}% | Brecha +${best.upsideGapPct.toFixed(2)}%)`, "micro_grid", {
@@ -7850,7 +7855,7 @@ export class TrailingMasterBot {
   async evaluateCazadorWeekend(usdt: number, activeSymbols: Set<string>): Promise<boolean> {
     if (!this.controls.strategies.cazador_weekend || !this.isWeekendWindow()) return false;
     if (this.pendingOpportunity) return false;
-    if (usdt < 35) return false;
+    if (usdt < this.minUsdtToTrade) return false;
 
     // Respetar Hora Pausa (ej. Veda de Viernes)
     const pauseWin = this.isHistoricalPauseWindow();
@@ -8232,11 +8237,12 @@ export class TrailingMasterBot {
     let lot = Math.floor(spendableUsdt * effectiveFraction * allocMultiplier * tierMultiplier * 100) / 100;
     lot = Math.min(lot, Math.floor(tierMaxCap * 100) / 100);
 
-    // 🎯 PRIORIDAD #1: OPERACIONES PRINCIPALES DE $100 USDT (Francotirador de Alta Rentabilidad):
-    // Prohibido abrir micro-compras de $12 - $25 USDT en nuevas posiciones (Tier 1). Si el saldo es pequeño (< $35 USDT),
-    // se retiene para acumular el bloque fuerte de $50 - $100 USDT donde cada rebote deja ganancias reales ($1.00 a $2.50+ USDT).
-    if (tier === 1 && strategy !== "micro_grid" && spendableUsdt < 35) {
+    // Si el saldo disponible cumple el mínimo ($12) pero al dividirlo quedó debajo del mínimo, NO dividirlo: tomar el saldo disponible completo
+    if (spendableUsdt < this.minUsdtToTrade) {
       return 0;
+    }
+    if (lot < this.minUsdtToTrade) {
+      lot = Math.floor(spendableUsdt * 0.98 * 100) / 100;
     }
 
     const isSniper100Queen =
@@ -8690,9 +8696,14 @@ export class TrailingMasterBot {
         await this.scanPauseOpportunitiesForTelegram(botSpendableUsdt, activeSymbols, limitMsg);
       }
 
-      // 📸 SIEMPRE actualizar Capturas Virtuales (Seguro Doble) y vigilar buyWatches para asegurar monedas en la interfaz
-      // aunque el saldo efectivo esté recortado por CAUTELA o pausa (sin comprar si no hay saldo suficiente).
-      const rawEffectiveSpendable = Math.floor(botSpendableUsdt * newsLotMult * 100) / 100;
+      // 📸 SIEMPRE actualizar Capturas Virtuales (Seguro Doble) y vigilar buyWatches para asegurar monedas en la interfaz.
+      // Regla anti-bloqueo CAUTELA: si al dividir el saldo libre (ej. 0.5x) queda debajo del mínimo requerido ($12),
+      // NO dividirlo — tomar el saldo libre completo (98%) para que Spot pueda seguir operando.
+      const multipliedSpendable = Math.floor(botSpendableUsdt * newsLotMult * 100) / 100;
+      const rawEffectiveSpendable =
+        multipliedSpendable < this.minUsdtToTrade && botSpendableUsdt >= this.minUsdtToTrade
+          ? Math.floor(botSpendableUsdt * 0.98 * 100) / 100
+          : multipliedSpendable;
       let bought = false;
       if (uniqueActiveCount < maxUniqueCoins) {
         bought = await this.evaluateShadowCaptures(newsBlocksBuys ? 0 : rawEffectiveSpendable, activeSymbols);
@@ -8703,7 +8714,11 @@ export class TrailingMasterBot {
 
       if (!newsBlocksBuys && botSpendableUsdt >= this.minUsdtToTrade && !this.pendingOpportunity) {
         const effectiveBotSpendable = rawEffectiveSpendable;
-        const secondaryPoolUsdt = Math.max(0, Math.round(sessionPlan.spendableUsdt * newsLotMult * 100) / 100);
+        const rawSecPool = Math.max(0, Math.round(sessionPlan.spendableUsdt * newsLotMult * 100) / 100);
+        const secondaryPoolUsdt =
+          rawSecPool < this.minUsdtToTrade && botSpendableUsdt >= this.minUsdtToTrade
+            ? rawEffectiveSpendable
+            : rawSecPool;
 
         // Prioridad 0: Memoria de Recuperación Post-Stop-Loss (recompra más abajo o rebote en V)
         if (!bought && uniqueActiveCount < maxUniqueCoins && effectiveBotSpendable >= this.minUsdtToTrade) {
