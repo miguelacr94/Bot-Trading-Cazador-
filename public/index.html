@@ -2558,6 +2558,250 @@
       box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
     }
 
+  /* ==================== BROKER-APP MOBILE FUTURES UI ==================== */
+  .fut-app-shell {
+    margin-top: 16px;
+    background: #0b0e14;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 18px;
+    padding: 18px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+  }
+  .fut-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 14px;
+  }
+  .fut-kpi-card {
+    background: #131822;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 12px;
+    padding: 10px 12px;
+    text-align: left;
+  }
+  .fut-kpi-label {
+    font-size: 10.5px;
+    color: #94a3b8;
+    font-weight: 600;
+    margin-bottom: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fut-kpi-val {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    display: block;
+  }
+  .fut-app-subnav {
+    display: none;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    background: #131822;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 4px;
+    margin-top: 14px;
+    position: sticky;
+    top: 8px;
+    z-index: 40;
+    backdrop-filter: blur(12px);
+  }
+  .fut-subnav-btn {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 10px 4px;
+    border-radius: 9px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .fut-subnav-btn.active {
+    background: linear-gradient(135deg, #2563eb, #4f46e5);
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+  }
+  .fut-terminal-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) minmax(290px, 1fr);
+    gap: 14px;
+    align-items: stretch;
+  }
+  .fut-hot-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    background: #131822;
+    border: 1px solid rgba(245, 158, 11, 0.25);
+    border-radius: 10px;
+    padding: 8px 12px;
+  }
+  #scalp-hot-coins-list {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    flex: 1;
+    padding-bottom: 2px;
+  }
+  #scalp-hot-coins-list::-webkit-scrollbar { display: none; }
+  #scalp-hot-coins-list button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .fut-order-card {
+    background: #131822;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .fut-rr-pill {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 11px;
+    color: #cbd5e1;
+    margin-bottom: 10px;
+  }
+  .fut-action-btn {
+    min-height: 46px;
+    border: none;
+    border-radius: 10px;
+    font-size: 13.5px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    color: #fff;
+    transition: transform 0.1s ease, filter 0.15s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .fut-action-btn:active { transform: scale(0.97); }
+  .fut-tutor-grid {
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .fut-cfg-details {
+    margin-top: 14px;
+    background: #131822;
+    border: 1px solid rgba(139, 92, 246, 0.28);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .fut-cfg-details summary {
+    padding: 12px 14px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #e2e8f0;
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .fut-cfg-details summary::-webkit-details-marker { display: none; }
+  .fut-cfg-body {
+    padding: 0 14px 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  @media (max-width: 900px) {
+    .fut-app-shell {
+      margin-top: 8px;
+      padding: 12px;
+      border-radius: 14px;
+    }
+    .fut-kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .fut-kpi-card.fut-kpi-wide {
+      grid-column: 1 / -1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(19, 24, 34, 0.95));
+      border-color: rgba(16, 185, 129, 0.3);
+    }
+    .fut-kpi-card.fut-kpi-wide .fut-kpi-val {
+      font-size: 18px;
+    }
+    .fut-app-subnav {
+      display: grid;
+    }
+    .fut-pane {
+      display: none !important;
+    }
+    .fut-pane.fut-pane-active {
+      display: block !important;
+    }
+    .fut-terminal-grid {
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    .fut-hot-strip {
+      flex-direction: column;
+      align-items: stretch;
+      padding: 8px 10px;
+    }
+    .fut-tutor-grid {
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+    #scalp-trainer-panel {
+      padding: 12px !important;
+      margin-top: 12px !important;
+    }
+    #scalp-chart-canvas {
+      height: 225px !important;
+    }
+    .fut-pair-bar {
+      width: 100%;
+      justify-content: space-between !important;
+    }
+    .fut-controls-row {
+      display: grid !important;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px !important;
+      width: 100%;
+    }
+    .fut-controls-row button,
+    .fut-controls-row select {
+      min-height: 40px;
+      font-size: 12px !important;
+    }
+    #scalp-trainer-panel input,
+    #scalp-trainer-panel select,
+    .fut-cfg-body input,
+    .fut-cfg-body select {
+      font-size: 16px !important;
+      min-height: 42px;
+    }
+    .fut-order-card {
+      padding: 12px;
+    }
+    .fut-action-btn {
+      min-height: 50px;
+      font-size: 14.5px;
+    }
+  }
 </style>
 </head>
 <body>
@@ -4190,236 +4434,256 @@
     </div>
     </div>
 
-    <!-- TAB 3: FUTUROS USD-M -->
+    <!-- TAB 3: FUTUROS USD-M (DISEÑO APP BROKER MÓVIL + DESKTOP) -->
     <div class="tab-content" id="tab-futures">
-<!-- SECCIÓN DE TELEMETRÍA Y RADAR CUANTITATIVO DE FUTUROS (MODO DESARROLLADOR) -->
-    <div class="futures-dev-panel" id="futures-dev-panel" style="margin-top: 24px; background: rgba(18, 20, 29, 0.95); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 14px; padding: 20px; box-shadow: 0 8px 32px rgba(0,0,0,0.4);">
-      <div class="futures-dev-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; border-bottom:1px solid rgba(255,255,255,0.08); padding-bottom:16px;">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <span style="font-size:24px;">⚡</span>
-          <div>
-            <div style="font-size:16px; font-weight:700; color:#fff; display:flex; align-items:center; gap:8px;">
-              Motor Cuantitativo de Futuros
-              <span id="fut-dev-mode-badge" style="font-size:11px; background:rgba(16, 185, 129, 0.25); color:#34d399; padding:3px 8px; border-radius:6px; border:1px solid rgba(16, 185, 129, 0.4); font-weight:600;">🔥 DINERO REAL</span>
+    <div class="futures-dev-panel fut-app-shell" id="futures-dev-panel">
+
+      <!-- 1. CABECERA TIPO APP BROKER + RESUMEN DE BILLETERA -->
+      <div class="futures-dev-header" style="border-bottom:1px solid rgba(255,255,255,0.08); padding-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <div style="width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,#2563eb,#7c3aed); display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">⚡</div>
+            <div>
+              <div style="font-size:15px; font-weight:800; color:#f8fafc; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                Futuros USDⓈ-M
+                <span id="fut-dev-mode-badge" style="font-size:10px; background:rgba(139, 92, 246, 0.25); color:#c4b5fd; padding:3px 8px; border-radius:999px; border:1px solid rgba(139, 92, 246, 0.45); font-weight:700;">🧪 SIMULADOR</span>
+              </div>
+              <div style="font-size:11px; color:#94a3b8;">Trading didáctico en tiempo real · Riesgo/Beneficio 1:2</div>
             </div>
-            <div style="font-size:12px; color:var(--text-muted);">Monitoreo tick a tick en tiempo real con fondos reales en Binance Futures USDⓈ-M</div>
           </div>
+          <button id="scalp-btn-reset-10" type="button" style="background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.4); color:#fcd34d; font-size:11px; font-weight:700; padding:7px 12px; border-radius:9px; cursor:pointer; min-height:36px;" title="Reiniciar cuenta de práctica a $10.00 USDT limpios">🔄 Reset $10</button>
         </div>
-        <div style="display:flex; gap:16px; flex-wrap:wrap;">
-          <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 14px; text-align:center;">
-            <div style="font-size:11px; color:var(--text-muted);">Capital Asignado</div>
-            <b id="fut-dev-init-capital" style="font-size:14px; color:#fff;">$14.57 USDT</b>
+
+        <div class="fut-kpi-grid">
+          <div class="fut-kpi-card fut-kpi-wide">
+            <div id="fut-dev-cur-balance-title" class="fut-kpi-label">💼 Patrimonio Total</div>
+            <b id="fut-dev-cur-balance" class="fut-kpi-val" style="color:#34d399;">$10.000 USDT</b>
           </div>
-          <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 14px; text-align:center;">
-            <div id="fut-dev-cur-balance-title" style="font-size:11px; color:var(--text-muted);">Saldo Real en Binance</div>
-            <b id="fut-dev-cur-balance" style="font-size:14px; color:#34d399;">$14.57 USDT</b>
+          <div class="fut-kpi-card">
+            <div class="fut-kpi-label">💵 Ganancia Cobrada</div>
+            <b id="fut-dev-realized-pnl" class="fut-kpi-val" style="color:#34d399;">+$0.000</b>
           </div>
-          <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 14px; text-align:center;">
-            <div style="font-size:11px; color:var(--text-muted);">Ganancia Cobrada</div>
-            <b id="fut-dev-realized-pnl" style="font-size:14px; color:#34d399;">+0.000 USDT</b>
+          <div class="fut-kpi-card">
+            <div class="fut-kpi-label">📈 PnL Flotante</div>
+            <b id="fut-dev-floating-pnl" class="fut-kpi-val" style="color:#c4b5fd;">$0.000</b>
           </div>
-          <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 14px; text-align:center;">
-            <div style="font-size:11px; color:var(--text-muted);">PnL Flotante Vivo</div>
-            <b id="fut-dev-floating-pnl" style="font-size:14px; color:#c4b5fd;">$0.00 USDT</b>
+          <div class="fut-kpi-card">
+            <div class="fut-kpi-label">🎯 Efectividad</div>
+            <b id="fut-dev-winrate" class="fut-kpi-val" style="color:#60a5fa;">0.0%</b>
           </div>
-          <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 14px; text-align:center;">
-            <div style="font-size:11px; color:var(--text-muted);">Efectividad</div>
-            <b id="fut-dev-winrate" style="font-size:14px; color:#60a5fa;">0.0%</b>
+          <div class="fut-kpi-card">
+            <div class="fut-kpi-label">🏦 Capital Base</div>
+            <b id="fut-dev-init-capital" class="fut-kpi-val" style="color:#e2e8f0;">$10.00 USDT</b>
           </div>
         </div>
       </div>
 
-
-      <!-- CENTRO DE CONTROL INTERACTIVO DE FUTUROS (MODIFICABLE EN VIVO) -->
-      <div style="margin-top:16px; background:rgba(30, 41, 59, 0.7); border:1px solid rgba(139, 92, 246, 0.4); border-radius:10px; padding:16px; display:flex; flex-direction:column; gap:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-          
-          <!-- Selector Modo Simulación / Real -->
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span style="font-size:12px; font-weight:700; color:#fff;">Modo:</span>
-            <div style="display:inline-flex; border:1px solid rgba(255,255,255,0.2); border-radius:6px; overflow:hidden;">
-              <button id="lab-fut-mode-sim" type="button" style="background:#8b5cf6; color:#fff; border:none; padding:6px 14px; font-size:11px; font-weight:700; cursor:pointer;">🧪 Simulación (Paper)</button>
-              <button id="lab-fut-mode-real" type="button" style="background:transparent; color:#94a3b8; border:none; padding:6px 14px; font-size:11px; font-weight:700; cursor:pointer;">⚡ Dinero Real</button>
-            </div>
-          </div>
-
-          <!-- Capital Base -->
-          <div style="display:flex; align-items:center; gap:6px;">
-            <span style="font-size:12px; font-weight:700; color:#e2e8f0;">💼 Capital Inicial:</span>
-            <input type="number" id="lab-fut-capital" min="5" max="10000" step="1" value="10" style="width:70px; background:#0f172a; border:1px solid #38bdf8; color:#38bdf8; font-weight:700; font-size:13px; text-align:center; padding:5px 6px; border-radius:6px;" title="Saldo con el que deseas arrancar la prueba">
-            <span style="font-size:11px; color:#94a3b8; font-weight:600;">USDT</span>
-          </div>
-
-          <!-- Margen por Orden -->
-          <div style="display:flex; align-items:center; gap:6px;">
-            <span style="font-size:12px; font-weight:700; color:#e2e8f0;">⚡ Margen/Orden:</span>
-            <input type="number" id="lab-fut-margin" min="1" max="500" step="0.5" value="2.5" style="width:65px; background:#0f172a; border:1px solid #34d399; color:#34d399; font-weight:700; font-size:13px; text-align:center; padding:5px 6px; border-radius:6px;" title="Margen asignado a cada operación">
-            <span style="font-size:11px; color:#94a3b8; font-weight:600;">USDT</span>
-          </div>
-
-          <!-- Selector de Apalancamiento -->
-          <div style="display:flex; align-items:center; gap:6px;">
-            <span style="font-size:12px; font-weight:700; color:#e2e8f0;">🎯 Apalancamiento:</span>
-            <select id="lab-fut-lev" style="background:#0f172a; border:1px solid #a78bfa; color:#c4b5fd; font-weight:700; font-size:12px; padding:6px 8px; border-radius:6px;">
-              <option value="fixed_3" selected>Fijo 3x (Recomendado $10)</option>
-              <option value="fixed_5">Fijo 5x (Francotirador)</option>
-              <option value="fixed_2">Fijo 2x (Ultra Seguro)</option>
-              <option value="dynamic">🤖 Dinámico Institucional (3x-5x)</option>
-              <option value="fixed_7">Fijo 7x (Agresivo)</option>
-              <option value="fixed_10">Fijo 10x</option>
-            </select>
-          </div>
-
-          <!-- SL y TP Inputs -->
-          <div style="display:flex; align-items:center; gap:5px;">
-            <span style="font-size:11px; font-weight:700; color:#f87171;">🛡️ SL:</span>
-            <input type="number" id="lab-fut-sl" min="0.5" max="10" step="0.1" value="1.5" style="width:48px; background:#0f172a; border:1px solid #f87171; color:#f87171; font-weight:700; font-size:12px; text-align:center; padding:5px 4px; border-radius:6px;">
-            <span style="font-size:10px; color:#94a3b8;">%</span>
-          </div>
-          <div style="display:flex; align-items:center; gap:5px;">
-            <span style="font-size:11px; font-weight:700; color:#34d399;">🏹 TP:</span>
-            <input type="number" id="lab-fut-tp" min="0.5" max="20" step="0.1" value="1.8" style="width:48px; background:#0f172a; border:1px solid #34d399; color:#34d399; font-weight:700; font-size:12px; text-align:center; padding:5px 4px; border-radius:6px;">
-            <span style="font-size:10px; color:#94a3b8;">%</span>
-          </div>
-
-          <!-- Botones de Acción -->
-          <div style="display:flex; align-items:center; gap:8px;">
-            <button id="lab-btn-save-cfg" type="button" style="background:#10b981; color:#fff; border:none; font-size:12px; font-weight:700; padding:6px 14px; border-radius:6px; cursor:pointer; box-shadow:0 0 12px rgba(16,185,129,0.3);">💾 Guardar Parámetros</button>
-            <button id="lab-btn-reset-custom" type="button" style="background:rgba(239, 68, 68, 0.2); border:1px solid #ef4444; color:#f87171; font-size:12px; font-weight:700; padding:6px 14px; border-radius:6px; cursor:pointer;" title="Borrar historial y arrancar prueba limpia desde cero">🧹 Reiniciar Registros & Balance</button>
-          </div>
-
-        </div>
-
-        <!-- Explicación Visual de la Recomendación de Apalancamiento -->
-        <div style="background:rgba(15, 23, 42, 0.5); border-left:3px solid #a78bfa; padding:8px 12px; border-radius:4px; font-size:11px; color:#cbd5e1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <span>💡 <b>Recomendación Institucional del Bot:</b> <b>4x</b> en BTC/ETH (rocas de baja volatilidad), <b>3x</b> en SOL/BNB/XRP (volatilidad media) y <b>2x</b> en DOGE/AVAX. Stop-Loss fijo en <b>-1.2%</b>.</span>
-          <span style="color:#34d399; font-weight:700;">🎯 Trailing Take Profit al +1.20% (0.35% callback)</span>
-        </div>
+      <!-- 2. BARRA DE NAVEGACIÓN ESTILO APP MÓVIL (SOLO VISIBLE EN MÓVIL <= 900px) -->
+      <div class="fut-app-subnav" id="fut-app-subnav" role="tablist">
+        <button type="button" class="fut-subnav-btn active" data-fut-pane="trade">📈 Operar</button>
+        <button type="button" class="fut-subnav-btn" data-fut-pane="positions">⚡ Activas</button>
+        <button type="button" class="fut-subnav-btn" data-fut-pane="radar">📡 Radar</button>
+        <button type="button" class="fut-subnav-btn" data-fut-pane="history">🏆 Historial</button>
       </div>
 
-      <!-- 🎯 SALA DE ENTRENAMIENTO SCALPING MANUAL (GRÁFICO EN VIVO + TUTOR + SIMULADOR) -->
-      <div id="scalp-trainer-panel" style="margin-top:18px; background:linear-gradient(135deg, rgba(15,23,42,0.96), rgba(30,27,75,0.88)); border:1px solid rgba(56,189,248,0.38); border-radius:12px; padding:16px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; border-bottom:1px solid rgba(255,255,255,0.08); padding-bottom:10px;">
-          <div>
-            <strong style="color:#f8fafc; font-size:15px;">🎯 Sala de Entrenamiento Scalping Manual (100% Simulador Paper)</strong>
-            <span style="display:block; font-size:11px; color:#94a3b8; margin-top:2px;">Gráfico de velas en vivo con EMA20, tutor educativo automático y PnL en tiempo real ($0 riesgo real).</span>
-          </div>
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <select id="scalp-symbol" style="background:#0f172a; border:1px solid #38bdf8; color:#f8fafc; font-weight:700; font-size:12px; padding:6px 10px; border-radius:6px;">
-              <option value="BTCUSDT">BTCUSDT</option>
-              <option value="SOLUSDT" selected>SOLUSDT</option>
-              <option value="ETHUSDT">ETHUSDT</option>
-              <option value="XRPUSDT">XRPUSDT</option>
-              <option value="BNBUSDT">BNBUSDT</option>
-              <option value="DOGEUSDT">DOGEUSDT</option>
+      <!-- ==================== PANE 1: OPERAR (GRÁFICO + ORDEN + TUTOR) ==================== -->
+      <div class="fut-pane fut-pane-active" data-fut-pane-id="trade">
+
+      <!-- 🎯 TERMINAL DE TRADING INTERACTIVO (GRÁFICO + TICKET BROKER + TUTOR) -->
+      <div id="scalp-trainer-panel" style="margin-top:14px; background:#0f141e; border:1px solid rgba(56,189,248,0.22); border-radius:14px; padding:16px;">
+
+        <!-- Barra Superior de Par + Precio Vivo + Temporalidad -->
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; border-bottom:1px solid rgba(255,255,255,0.06); padding-bottom:12px;">
+          <div class="fut-pair-bar" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <select id="scalp-symbol" style="background:#161d2b; border:1px solid rgba(56,189,248,0.5); color:#f8fafc; font-weight:800; font-size:14px; padding:8px 12px; border-radius:10px; min-height:40px;">
+              <option value="BTCUSDT">BTC / USDT</option>
+              <option value="SOLUSDT" selected>SOL / USDT</option>
+              <option value="ETHUSDT">ETH / USDT</option>
+              <option value="XRPUSDT">XRP / USDT</option>
+              <option value="BNBUSDT">BNB / USDT</option>
+              <option value="DOGEUSDT">DOGE / USDT</option>
+              <option value="SUIUSDT">SUI / USDT</option>
+              <option value="AVAXUSDT">AVAX / USDT</option>
             </select>
-            <div style="display:inline-flex; border:1px solid rgba(255,255,255,0.18); border-radius:6px; overflow:hidden;">
-              <button type="button" class="scalp-tf-btn" data-tf="1m" style="background:transparent; color:#94a3b8; border:none; padding:6px 10px; font-size:11px; font-weight:700; cursor:pointer;">1m</button>
-              <button type="button" class="scalp-tf-btn active" data-tf="5m" style="background:#0284c7; color:#fff; border:none; padding:6px 10px; font-size:11px; font-weight:700; cursor:pointer;">5m</button>
-              <button type="button" class="scalp-tf-btn" data-tf="15m" style="background:transparent; color:#94a3b8; border:none; padding:6px 10px; font-size:11px; font-weight:700; cursor:pointer;">15m</button>
+            <span id="scalp-live-price" style="font-size:16px; font-weight:900; color:#38bdf8; background:rgba(56,189,248,0.12); padding:7px 12px; border-radius:10px; letter-spacing:-0.01em;">$—</span>
+            <div style="display:inline-flex; background:#161d2b; border:1px solid rgba(255,255,255,0.1); border-radius:9px; padding:2px;">
+              <button type="button" class="scalp-tf-btn" data-tf="1m" style="background:transparent; color:#94a3b8; border:none; padding:6px 11px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">1m</button>
+              <button type="button" class="scalp-tf-btn active" data-tf="5m" style="background:#0284c7; color:#fff; border:none; padding:6px 11px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">5m</button>
+              <button type="button" class="scalp-tf-btn" data-tf="15m" style="background:transparent; color:#94a3b8; border:none; padding:6px 11px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">15m</button>
             </div>
-            <span id="scalp-live-price" style="font-size:13px; font-weight:800; color:#38bdf8; background:rgba(56,189,248,0.12); padding:5px 10px; border-radius:6px;">$—</span>
-            <button id="scalp-btn-auto-entry" type="button" data-enabled="0" style="background:rgba(148,163,184,0.15); border:1px solid rgba(148,163,184,0.4); color:#cbd5e1; font-size:11px; font-weight:800; padding:5px 10px; border-radius:6px; cursor:pointer;" title="Cuando está ON, el bot entra automáticamente en el mejor punto y TÚ decides cuándo salir">🤖 Auto-Entradas: OFF</button>
-            <button id="scalp-btn-inverse" type="button" data-enabled="0" style="background:rgba(148,163,184,0.15); border:1px solid rgba(148,163,184,0.4); color:#cbd5e1; font-size:11px; font-weight:800; padding:5px 10px; border-radius:6px; cursor:pointer;" title="Ingeniería Inversa: si la señal es LONG entra en SHORT y viceversa">🔄 Inverso: OFF</button>
-            <button id="scalp-btn-reset-10" type="button" style="background:rgba(245,158,11,0.18); border:1px solid rgba(245,158,11,0.45); color:#fcd34d; font-size:11px; font-weight:700; padding:5px 10px; border-radius:6px; cursor:pointer;" title="Reiniciar cuenta de práctica a $10.00 USDT limpios">🔄 Reiniciar a $10</button>
+          </div>
+
+          <div class="fut-controls-row" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button id="scalp-btn-auto-entry" type="button" data-enabled="0" style="background:rgba(148,163,184,0.12); border:1px solid rgba(148,163,184,0.35); color:#cbd5e1; font-size:11.5px; font-weight:800; padding:8px 12px; border-radius:9px; cursor:pointer;" title="Auto-Entradas Estrategia D (1H + BTC 1D + RR 1:2)">🤖 Auto-Entradas: OFF</button>
+            <button id="scalp-btn-inverse" type="button" data-enabled="0" style="background:rgba(148,163,184,0.12); border:1px solid rgba(148,163,184,0.35); color:#cbd5e1; font-size:11.5px; font-weight:800; padding:8px 12px; border-radius:9px; cursor:pointer;" title="Ingeniería Inversa: si la señal es LONG entra en SHORT y viceversa">🔄 Inverso: OFF</button>
           </div>
         </div>
 
-        <!-- 🔔 BANNER DIDÁCTICO DEL TUTOR EN VIVO: ENTRAR YA / SALIR YA -->
-        <div id="scalp-tutor-alert-box" style="margin-bottom:12px; background:rgba(15,23,42,0.9); border:1px solid rgba(148,163,184,0.28); border-radius:10px; padding:12px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-          <div style="flex:1; min-width:240px;">
-            <div id="scalp-tutor-alert-title" style="font-size:13px; font-weight:800; color:#cbd5e1;">📡 Escaneando 6 mercados en vivo (BTC, SOL, ETH, XRP, BNB, DOGE)…</div>
-            <div id="scalp-tutor-alert-desc" style="font-size:11px; color:#94a3b8; margin-top:3px;">Cuando un par alinee tendencia 15m + giro 5m + RSI sano + CVD comprador, saltará aquí la alerta con todo preconfigurado para entrar con 1 clic.</div>
-          </div>
-          <div id="scalp-tutor-alert-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"></div>
-        </div>
-
-        <!-- 🔥 TOP MONEDAS VOLÁTILES PARA SCALPING AHORA -->
-        <div style="margin-bottom:12px; background:rgba(15,23,42,0.75); border:1px solid rgba(245,158,11,0.28); border-radius:8px; padding:8px 12px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-          <span style="font-size:11px; font-weight:800; color:#fbbf24;">🔥 Más Volátiles Ahora (clic para analizar):</span>
-          <div id="scalp-hot-coins-list" style="display:flex; flex-wrap:wrap; gap:6px; flex:1; justify-content:flex-end;">
+        <!-- 🔥 CARRUSEL DESLIZABLE DE MONEDAS VOLÁTILES (ESTILO BINANCE APP) -->
+        <div class="fut-hot-strip">
+          <span style="font-size:11px; font-weight:800; color:#fbbf24; white-space:nowrap;">🔥 Calientes:</span>
+          <div id="scalp-hot-coins-list">
             <span style="font-size:11px; color:#94a3b8;">Buscando monedas calientes en Binance Futures…</span>
           </div>
         </div>
 
-        <!-- Gráfico de Velas en Vivo + Consola de Orden -->
-        <div style="display:grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap:14px; align-items:stretch;">
-          <div style="background:rgba(9,13,24,0.85); border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:10px; position:relative;">
-            <div style="display:flex; justify-content:space-between; font-size:11px; color:#94a3b8; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
-              <span>🕯️ Velas en vivo · <span style="color:#f59e0b;">━━ EMA 20</span> · <span style="color:#38bdf8;">-- Entrada</span> · <span style="color:#f87171;">-- SL</span> · <span style="color:#34d399;">-- TP</span></span>
-              <span id="scalp-chart-status">Actualizando cada 3s…</span>
+        <!-- 🔔 BANNER DIDÁCTICO DEL TUTOR EN VIVO -->
+        <div id="scalp-tutor-alert-box" style="margin-bottom:12px; background:#131822; border:1px solid rgba(148,163,184,0.22); border-radius:12px; padding:11px 13px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div style="flex:1; min-width:200px;">
+            <div id="scalp-tutor-alert-title" style="font-size:12.5px; font-weight:800; color:#e2e8f0;">📡 Escaneando mercados en vivo…</div>
+            <div id="scalp-tutor-alert-desc" style="font-size:11px; color:#94a3b8; margin-top:2px; line-height:1.35;">Apenas detecte una oportunidad alineada con RR 1:2, aparecerá aquí con botón rápido.</div>
+          </div>
+          <div id="scalp-tutor-alert-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"></div>
+        </div>
+
+        <!-- GRÁFICO EN VIVO + TICKET DE ORDEN BROKER -->
+        <div class="fut-terminal-grid">
+          <div style="background:#090d16; border:1px solid rgba(255,255,255,0.07); border-radius:12px; padding:10px; position:relative;">
+            <div style="display:flex; justify-content:space-between; font-size:10.5px; color:#94a3b8; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
+              <span>🕯️ Velas · <span style="color:#f59e0b;">━━ EMA20</span> · <span style="color:#38bdf8;">-- Ent</span> · <span style="color:#f87171;">-- SL</span> · <span style="color:#34d399;">-- TP</span></span>
+              <span id="scalp-chart-status">En vivo (3s)</span>
             </div>
-            <canvas id="scalp-chart-canvas" style="width:100%; height:260px; display:block;"></canvas>
+            <canvas id="scalp-chart-canvas" style="width:100%; height:270px; display:block;"></canvas>
           </div>
 
-          <!-- Consola de Entrada Manual + PnL Vivo -->
-          <div style="background:rgba(15,23,42,0.88); border:1px solid rgba(255,255,255,0.1); border-radius:10px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+          <!-- TICKET DE ORDEN ESTILO BROKER + POSICIÓN EN VIVO -->
+          <div class="fut-order-card">
+            <!-- Tarjeta de Operación en Vivo arriba en móvil para ver PnL junto al gráfico -->
+            <div id="scalp-live-pnl-box" style="background:#0b0f19; border:1px solid rgba(56,189,248,0.2); border-radius:10px; padding:10px;">
+              <div style="font-size:11px; font-weight:800; color:#94a3b8; margin-bottom:5px; display:flex; justify-content:space-between;">
+                <span>📊 Tu Operación en Vivo</span>
+                <span style="color:#34d399; font-size:10px;">Breakeven +3% · TP 1:2</span>
+              </div>
+              <div id="scalp-live-pnl-content" style="font-size:12px; color:#cbd5e1;">Sin posición abierta. Toca <b>LONG</b> (sube) o <b>SHORT</b> (baja).</div>
+            </div>
+
             <div>
-              <div style="font-size:12px; font-weight:700; color:#e2e8f0; margin-bottom:8px;">⚡ Orden Manual en Simulador</div>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+              <div style="font-size:12px; font-weight:800; color:#f1f5f9; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
+                <span>⚡ Nueva Orden Manual</span>
+                <span style="font-size:10px; color:#34d399; background:rgba(16,185,129,0.12); padding:2px 7px; border-radius:999px;">RR 1:2 Activo</span>
+              </div>
+
+              <div class="fut-rr-pill" id="scalp-rr-preview">
+                <span>🛡️ Riesgo: <b style="color:#f87171;">-3.0% ROE (-$0.075)</b></span>
+                <span>🎯 Meta: <b style="color:#34d399;">+6.0% ROE (+$0.150)</b></span>
+              </div>
+
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
                 <div>
-                  <label style="font-size:10px; color:#94a3b8; display:block;">Margen (USDT)</label>
-                  <input type="number" id="scalp-margin" value="2.5" min="1" max="500" step="0.5" style="width:100%; background:#090d18; border:1px solid #34d399; color:#34d399; font-weight:700; padding:6px; border-radius:6px; font-size:12px;">
+                  <label style="font-size:10.5px; color:#94a3b8; display:block; margin-bottom:3px;">Margen (USDT)</label>
+                  <input type="number" id="scalp-margin" value="2.5" min="1" max="500" step="0.5" style="width:100%; background:#090d16; border:1px solid rgba(52,211,153,0.45); color:#34d399; font-weight:800; padding:8px; border-radius:8px; font-size:13px;">
                 </div>
                 <div>
-                  <label style="font-size:10px; color:#94a3b8; display:block;">Apalancamiento</label>
-                  <select id="scalp-lev" style="width:100%; background:#090d18; border:1px solid #a78bfa; color:#c4b5fd; font-weight:700; padding:6px; border-radius:6px; font-size:12px;">
+                  <label style="font-size:10.5px; color:#94a3b8; display:block; margin-bottom:3px;">Apalancamiento</label>
+                  <select id="scalp-lev" style="width:100%; background:#090d16; border:1px solid rgba(167,139,250,0.45); color:#c4b5fd; font-weight:800; padding:8px; border-radius:8px; font-size:13px;">
                     <option value="2">2x (Suave)</option>
                     <option value="3">3x (Seguro)</option>
-                    <option value="5" selected>5x (Scalping)</option>
+                    <option value="5" selected>5x (Recomendado)</option>
                     <option value="10">10x (Alto riesgo)</option>
                   </select>
                 </div>
                 <div>
-                  <label style="font-size:10px; color:#f87171; display:block;">Stop-Loss (%)</label>
-                  <input type="number" id="scalp-sl" value="0.5" min="0.2" max="10" step="0.1" style="width:100%; background:#090d18; border:1px solid #f87171; color:#f87171; font-weight:700; padding:6px; border-radius:6px; font-size:12px;">
+                  <label style="font-size:10.5px; color:#f87171; display:block; margin-bottom:3px;">Stop-Loss (% precio)</label>
+                  <input type="number" id="scalp-sl" value="0.5" min="0.2" max="10" step="0.1" style="width:100%; background:#090d16; border:1px solid rgba(248,113,113,0.45); color:#f87171; font-weight:800; padding:8px; border-radius:8px; font-size:13px;">
                 </div>
                 <div>
-                  <label style="font-size:10px; color:#34d399; display:block;">Take-Profit (% RR 1:2)</label>
-                  <input type="number" id="scalp-tp" value="1.3" min="0.5" max="20" step="0.1" style="width:100%; background:#090d18; border:1px solid #34d399; color:#34d399; font-weight:700; padding:6px; border-radius:6px; font-size:12px;">
+                  <label style="font-size:10.5px; color:#34d399; display:block; margin-bottom:3px;">Take-Profit (% RR 1:2)</label>
+                  <input type="number" id="scalp-tp" value="1.3" min="0.5" max="20" step="0.1" style="width:100%; background:#090d16; border:1px solid rgba(52,211,153,0.45); color:#34d399; font-weight:800; padding:8px; border-radius:8px; font-size:13px;">
                 </div>
               </div>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-                <button id="scalp-btn-long" type="button" style="background:linear-gradient(135deg,#10b981,#059669); color:#fff; border:none; padding:9px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">🟢 Abrir LONG</button>
-                <button id="scalp-btn-short" type="button" style="background:linear-gradient(135deg,#ef4444,#dc2626); color:#fff; border:none; padding:9px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">🔴 Abrir SHORT</button>
-              </div>
-            </div>
 
-            <!-- Tarjeta de PnL en Tiempo Real -->
-            <div id="scalp-live-pnl-box" style="background:rgba(2,6,23,0.75); border:1px solid rgba(255,255,255,0.1); border-radius:8px; padding:10px;">
-              <div style="font-size:11px; font-weight:700; color:#94a3b8; margin-bottom:4px;">📊 Tu Operación en Tiempo Real</div>
-              <div id="scalp-live-pnl-content" style="font-size:12px; color:#cbd5e1;">Sin posición abierta en este par. Elige LONG o SHORT cuando el Tutor dé señal.</div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                <button id="scalp-btn-long" type="button" class="fut-action-btn" style="background:linear-gradient(135deg,#10b981,#059669); box-shadow:0 4px 14px rgba(16,185,129,0.28);">🟢 LONG (Sube)</button>
+                <button id="scalp-btn-short" type="button" class="fut-action-btn" style="background:linear-gradient(135deg,#ef4444,#dc2626); box-shadow:0 4px 14px rgba(239,68,68,0.28);">🔴 SHORT (Baja)</button>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- Panel Educativo del Tutor en Vivo (Explica cada indicador en su punto actual) -->
-        <div style="margin-top:12px; display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
-          <div style="background:rgba(15,23,42,0.85); border:1px solid rgba(245,158,11,0.3); border-radius:8px; padding:10px;">
-            <div style="font-size:11px; font-weight:800; color:#fbbf24; margin-bottom:4px;">📈 Tendencia (Precio vs EMA 20)</div>
-            <div id="scalp-hint-ema" style="font-size:11px; color:#e2e8f0; line-height:1.4;">Analizando tendencia…</div>
+        <!-- 🎓 GUÍA DIDÁCTICA EN VIVO (4 TARJETAS CLARAS) -->
+        <div class="fut-tutor-grid">
+          <div style="background:#131822; border:1px solid rgba(245,158,11,0.25); border-radius:10px; padding:10px;">
+            <div style="font-size:11px; font-weight:800; color:#fbbf24; margin-bottom:4px;">📈 1. Tendencia (EMA 20)</div>
+            <div id="scalp-hint-ema" style="font-size:11.5px; color:#e2e8f0; line-height:1.4;">Analizando tendencia…</div>
           </div>
-          <div style="background:rgba(15,23,42,0.85); border:1px solid rgba(167,139,250,0.3); border-radius:8px; padding:10px;">
-            <div style="font-size:11px; font-weight:800; color:#c4b5fd; margin-bottom:4px;">⚡ RSI (14) — Fuerza / Agotamiento</div>
-            <div id="scalp-hint-rsi" style="font-size:11px; color:#e2e8f0; line-height:1.4;">Calculando RSI…</div>
+          <div style="background:#131822; border:1px solid rgba(167,139,250,0.25); border-radius:10px; padding:10px;">
+            <div style="font-size:11px; font-weight:800; color:#c4b5fd; margin-bottom:4px;">⚡ 2. Fuerza (RSI 14)</div>
+            <div id="scalp-hint-rsi" style="font-size:11.5px; color:#e2e8f0; line-height:1.4;">Calculando RSI…</div>
           </div>
-          <div style="background:rgba(15,23,42,0.85); border:1px solid rgba(56,189,248,0.3); border-radius:8px; padding:10px;">
-            <div style="font-size:11px; font-weight:800; color:#38bdf8; margin-bottom:4px;">🌊 Flujo Real (CVD Compras)</div>
-            <div id="scalp-hint-cvd" style="font-size:11px; color:#e2e8f0; line-height:1.4;">Midiendo compras vs ventas…</div>
+          <div style="background:#131822; border:1px solid rgba(56,189,248,0.25); border-radius:10px; padding:10px;">
+            <div style="font-size:11px; font-weight:800; color:#38bdf8; margin-bottom:4px;">🌊 3. Flujo (Compras CVD)</div>
+            <div id="scalp-hint-cvd" style="font-size:11.5px; color:#e2e8f0; line-height:1.4;">Midiendo compras vs ventas…</div>
           </div>
-          <div id="scalp-verdict-card" style="background:rgba(15,23,42,0.9); border:1px solid rgba(16,185,129,0.4); border-radius:8px; padding:10px;">
-            <div style="font-size:11px; font-weight:800; color:#34d399; margin-bottom:4px;">🎓 Veredicto del Tutor Ahora</div>
-            <div id="scalp-hint-verdict" style="font-size:11px; color:#f8fafc; font-weight:600; line-height:1.4;">Esperando datos…</div>
+          <div id="scalp-verdict-card" style="background:#131822; border:1px solid rgba(16,185,129,0.35); border-radius:10px; padding:10px;">
+            <div style="font-size:11px; font-weight:800; color:#34d399; margin-bottom:4px;">🎓 4. Qué hacer ahora</div>
+            <div id="scalp-hint-verdict" style="font-size:11.5px; color:#f8fafc; font-weight:600; line-height:1.4;">Esperando datos…</div>
           </div>
         </div>
       </div>
 
-      <!-- 1. Tabla de Posiciones Vivas de Futuros -->
-      <div style="margin-top:18px;">
+      <!-- ⚙️ CONFIGURACIÓN AVANZADA (ACORDEÓN LIMPIO PARA NO ESTORBAR EN MÓVIL) -->
+      <details class="fut-cfg-details">
+        <summary>
+          <span>⚙️ Configuración Avanzada del Simulador (Capital, Modo y Reinicio)</span>
+          <span style="font-size:11px; color:#94a3b8;">Desplegar ▾</span>
+        </summary>
+        <div class="fut-cfg-body">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; padding-top:12px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="font-size:12px; font-weight:700; color:#fff;">Modo:</span>
+              <div style="display:inline-flex; border:1px solid rgba(255,255,255,0.2); border-radius:8px; overflow:hidden;">
+                <button id="lab-fut-mode-sim" type="button" style="background:#8b5cf6; color:#fff; border:none; padding:8px 12px; font-size:11.5px; font-weight:700; cursor:pointer;">🧪 Simulación</button>
+                <button id="lab-fut-mode-real" type="button" style="background:transparent; color:#94a3b8; border:none; padding:8px 12px; font-size:11.5px; font-weight:700; cursor:pointer;">⚡ Real</button>
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span style="font-size:11.5px; font-weight:700; color:#e2e8f0;">💼 Capital:</span>
+              <input type="number" id="lab-fut-capital" min="5" max="10000" step="1" value="10" style="width:74px; background:#090d16; border:1px solid #38bdf8; color:#38bdf8; font-weight:700; font-size:13px; text-align:center; padding:6px; border-radius:7px;">
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span style="font-size:11.5px; font-weight:700; color:#e2e8f0;">⚡ Margen:</span>
+              <input type="number" id="lab-fut-margin" min="1" max="500" step="0.5" value="2.5" style="width:68px; background:#090d16; border:1px solid #34d399; color:#34d399; font-weight:700; font-size:13px; text-align:center; padding:6px; border-radius:7px;">
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span style="font-size:11.5px; font-weight:700; color:#e2e8f0;">🎯 Lev:</span>
+              <select id="lab-fut-lev" style="background:#090d16; border:1px solid #a78bfa; color:#c4b5fd; font-weight:700; font-size:12px; padding:6px 8px; border-radius:7px;">
+                <option value="fixed_3">Fijo 3x</option>
+                <option value="fixed_5" selected>Fijo 5x (Recomendado)</option>
+                <option value="fixed_2">Fijo 2x</option>
+                <option value="dynamic">🤖 Dinámico (3x-5x)</option>
+                <option value="fixed_7">Fijo 7x</option>
+                <option value="fixed_10">Fijo 10x</option>
+              </select>
+            </div>
+            <div style="display:flex; align-items:center; gap:5px;">
+              <span style="font-size:11px; font-weight:700; color:#f87171;">SL:</span>
+              <input type="number" id="lab-fut-sl" min="0.2" max="10" step="0.1" value="0.5" style="width:52px; background:#090d16; border:1px solid #f87171; color:#f87171; font-weight:700; font-size:12px; text-align:center; padding:6px 4px; border-radius:7px;">
+              <span style="font-size:10px; color:#94a3b8;">%</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:5px;">
+              <span style="font-size:11px; font-weight:700; color:#34d399;">TP:</span>
+              <input type="number" id="lab-fut-tp" min="0.5" max="20" step="0.1" value="1.3" style="width:52px; background:#090d16; border:1px solid #34d399; color:#34d399; font-weight:700; font-size:12px; text-align:center; padding:6px 4px; border-radius:7px;">
+              <span style="font-size:10px; color:#94a3b8;">%</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button id="lab-btn-save-cfg" type="button" style="background:#10b981; color:#fff; border:none; font-size:12px; font-weight:700; padding:8px 14px; border-radius:8px; cursor:pointer;">💾 Guardar</button>
+              <button id="lab-btn-reset-custom" type="button" style="background:rgba(239, 68, 68, 0.16); border:1px solid #ef4444; color:#f87171; font-size:12px; font-weight:700; padding:8px 14px; border-radius:8px; cursor:pointer;">🧹 Reiniciar Todo</button>
+            </div>
+          </div>
+          <div style="margin-top:10px; background:rgba(15, 23, 42, 0.55); border-left:3px solid #a78bfa; padding:8px 12px; border-radius:6px; font-size:11px; color:#cbd5e1;">
+            💡 <b>Regla RR 1:2:</b> En manual el bot asegura que tu Take-Profit neto siempre sea el doble de tu Stop-Loss, y en automático corre Estrategia D (`1H` + `BTC 1D`, máx. 2 posiciones, freno tras 2 SL).
+          </div>
+        </div>
+      </details>
+
+      </div><!-- /PANE 1: trade -->
+
+      <!-- ==================== PANE 2: POSICIONES ACTIVAS ==================== -->
+      <div class="fut-pane" data-fut-pane-id="positions" style="margin-top:16px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <h3 style="font-size:14px; font-weight:700; color:#e2e8f0; margin:0;">⚡ Posiciones Vivas (2x ISOLATED - Margen $5 USDT)</h3>
+          <h3 style="font-size:14px; font-weight:700; color:#e2e8f0; margin:0;">⚡ Posiciones Vivas</h3>
           <div style="display:flex; align-items:center; gap:8px;">
-            <span id="fut-dev-pos-badge" style="font-size:11px; color:#a78bfa; background:rgba(139,92,246,0.15); padding:2px 8px; border-radius:4px;">0 activas</span>
+            <span id="fut-dev-pos-badge" style="font-size:11px; color:#a78bfa; background:rgba(139,92,246,0.15); padding:3px 9px; border-radius:999px;">0 activas</span>
             <button type="button" class="btn-eye-toggle" data-eye-target="sec-body-fut-pos" title="Ver o comprimir sección">👁️ Comprimir</button>
           </div>
         </div>
@@ -4431,25 +4695,25 @@
                 <th>Operación</th>
                 <th>Entrada</th>
                 <th>Precio en Vivo</th>
-                <th>Stop-Loss (-1.2%)</th>
-                <th>Gatillo Trailing (+0.8%)</th>
+                <th>Stop-Loss</th>
+                <th>Take-Profit</th>
                 <th>PnL Flotante (ROE %)</th>
-                <th>Fundamento Cuantitativo</th>
+                <th>Fundamento</th>
               </tr>
             </thead>
             <tbody id="fut-dev-positions-tbody">
-              <tr><td colspan="8" style="text-align:center; padding:18px; color:var(--text-muted);">Escaneando mercado en busca de gatillos óptimos…</td></tr>
+              <tr><td colspan="8" style="text-align:center; padding:18px; color:var(--text-muted);">Sin posiciones abiertas ahora mismo.</td></tr>
             </tbody>
           </table>
         </div>
       </div>
 
-      <!-- 2. Tabla Radar de Indicadores Cuantitativos en Vivo -->
-      <div style="margin-top:24px;">
+      <!-- ==================== PANE 3: RADAR CUANTITATIVO ==================== -->
+      <div class="fut-pane" data-fut-pane-id="radar" style="margin-top:20px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <h3 style="font-size:14px; font-weight:700; color:#e2e8f0; margin:0;">📡 Radar Cuantitativo en Vivo (7 Pares Institucionales)</h3>
+          <h3 style="font-size:14px; font-weight:700; color:#e2e8f0; margin:0;">📡 Radar Cuantitativo en Vivo</h3>
           <div style="display:flex; align-items:center; gap:8px;">
-            <span style="font-size:11px; color:var(--text-muted);">Actualizado cada 4 segundos</span>
+            <span style="font-size:11px; color:var(--text-muted);">Cada 4s</span>
             <button type="button" class="btn-eye-toggle" data-eye-target="sec-body-fut-radar" title="Ver o comprimir sección">👁️ Comprimir</button>
           </div>
         </div>
@@ -4461,10 +4725,10 @@
                 <th>Precio Futuros</th>
                 <th>Tendencia 1H (EMA 50)</th>
                 <th>RSI (15m)</th>
-                <th>Mecha Inferior (Absorción)</th>
-                <th>Mecha Superior (Rechazo)</th>
+                <th>Mecha Inferior</th>
+                <th>Mecha Superior</th>
                 <th>Funding Rate</th>
-                <th>Estado del Escáner</th>
+                <th>Estado</th>
               </tr>
             </thead>
             <tbody id="fut-dev-radar-tbody">
@@ -4474,12 +4738,12 @@
         </div>
       </div>
 
-      <!-- 3. Historial de Operaciones de Futuros Cerradas -->
-      <div style="margin-top:24px;">
+      <!-- ==================== PANE 4: HISTORIAL ==================== -->
+      <div class="fut-pane" data-fut-pane-id="history" style="margin-top:20px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <h3 style="font-size:14px; font-weight:700; color:#e2e8f0; margin:0;">🏆 Operaciones de Futuros Cerradas con Ganancia</h3>
+          <h3 style="font-size:14px; font-weight:700; color:#e2e8f0; margin:0;">🏆 Historial de Operaciones</h3>
           <div style="display:flex; align-items:center; gap:8px;">
-            <span id="fut-dev-trades-count" style="font-size:11px; color:#34d399; background:rgba(16,185,129,0.15); padding:2px 8px; border-radius:4px;">0 operaciones</span>
+            <span id="fut-dev-trades-count" style="font-size:11px; color:#34d399; background:rgba(16,185,129,0.15); padding:3px 9px; border-radius:999px;">0 operaciones</span>
             <button type="button" class="btn-eye-toggle" data-eye-target="sec-body-fut-history" title="Ver o comprimir sección">👁️ Comprimir</button>
           </div>
         </div>
@@ -4495,12 +4759,12 @@
                 <th>Duración</th>
                 <th>Comisión</th>
                 <th>Ganancia Neta</th>
-                <th>Rendimiento ROE</th>
+                <th>ROE</th>
                 <th>Motivo Cierre</th>
               </tr>
             </thead>
             <tbody id="fut-dev-trades-tbody">
-              <tr><td colspan="10" style="text-align:center; padding:18px; color:var(--text-muted);">Aún no hay operaciones cerradas. Las posiciones vivas están persiguiendo el pico de ganancia.</td></tr>
+              <tr><td colspan="10" style="text-align:center; padding:18px; color:var(--text-muted);">Aún no hay operaciones cerradas.</td></tr>
             </tbody>
           </table>
         </div>
@@ -4985,7 +5249,7 @@
 
   </div>
 
-  <script src="/app.js?v=20261214_seguro_en_pausa"></script>
+  <script src="/app.js?v=20261215_mobile_broker_app"></script>
   <script src="/practice-simulator.js?v=20261107_edu"></script>
 <!-- MODAL DE TRANSFERENCIA DE SALDO (BOT <-> MANUAL) -->
   <div id="wallet-transfer-modal" style="display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(6px); z-index: 99999; align-items: center; justify-content: center; padding: 20px;">

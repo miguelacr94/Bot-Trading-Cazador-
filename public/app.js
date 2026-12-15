@@ -5084,6 +5084,59 @@
     }
   }
 
+  function initMobileBrokerFuturesUI() {
+    // 1. Sub-navegación móvil tipo App Broker (Operar / Activas / Radar / Historial)
+    const subnav = document.getElementById("fut-app-subnav");
+    if (subnav) {
+      subnav.addEventListener("click", (e) => {
+        const btn = e.target.closest(".fut-subnav-btn");
+        if (!btn) return;
+        const targetPane = btn.dataset.futPane;
+        if (!targetPane) return;
+        subnav.querySelectorAll(".fut-subnav-btn").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        document.querySelectorAll("#tab-futures .fut-pane").forEach((pane) => {
+          pane.classList.toggle("fut-pane-active", pane.dataset.futPaneId === targetPane);
+        });
+        if (targetPane === "trade") {
+          setTimeout(() => {
+            if (typeof refreshScalpChart === "function") refreshScalpChart();
+          }, 80);
+        }
+      });
+    }
+
+    // 2. Calculadora didáctica en vivo de Riesgo vs Meta (RR 1:2 neto con comisiones 0.10%)
+    const updateRrPreview = () => {
+      const box = document.getElementById("scalp-rr-preview");
+      if (!box) return;
+      const margin = parseFloat(document.getElementById("scalp-margin")?.value || "2.5") || 2.5;
+      const lev = parseInt(document.getElementById("scalp-lev")?.value || "5", 10) || 5;
+      const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.5") || 0.5;
+      const minTpRr2 = Number((slPct * 2 + 0.3).toFixed(2));
+      const rawTp = parseFloat(document.getElementById("scalp-tp")?.value || String(minTpRr2)) || minTpRr2;
+      const tpPct = Math.max(minTpRr2, rawTp);
+      const feeRoe = 0.1 * lev; // 0.05% + 0.05% ida+vuelta
+      const slRoe = slPct * lev + feeRoe;
+      const tpRoe = Math.max(0, tpPct * lev - feeRoe);
+      const slUsd = (margin * slRoe) / 100;
+      const tpUsd = (margin * tpRoe) / 100;
+      box.innerHTML =
+        `<span>🛡️ Riesgo: <b style="color:#f87171;">-${slRoe.toFixed(1)}% (-$${slUsd.toFixed(3)})</b></span>` +
+        `<span>🎯 Meta: <b style="color:#34d399;">+${tpRoe.toFixed(1)}% (+$${tpUsd.toFixed(3)})</b></span>`;
+    };
+    ["scalp-margin", "scalp-lev", "scalp-sl", "scalp-tp"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener("input", updateRrPreview);
+        el.addEventListener("change", updateRrPreview);
+      }
+    });
+    updateRrPreview();
+  }
+
+  initMobileBrokerFuturesUI();
   initScalpTrainer();
   initMarketRangesModule();
   initEyeCollapsibleSections();
