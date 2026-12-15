@@ -2613,8 +2613,33 @@ export class TrailingMasterBot {
         catch { }
         const newsRisk = this.macroNewsState || this.controls.strategySettings?.macroNewsState;
         const cautionBoost = newsRisk?.riskLevel === "CAUTELA" ? 1.15 : 1.0;
-        // Seguro Doble estricto: mínimo -2.0% hasta -3.5% de caída desde la captura inicial antes de comprar de verdad
-        const requiredDropPct = Number(Math.max(2.0, Math.min(3.5, range24hPct * 0.32 * cautionBoost)).toFixed(2));
+        // 🏛️ Filtro Macro 5 Años (BTC 1D vs EMA50 1D):
+        // En mercado bajista diario exige caída más profunda (-3.0% a -4.5%) para evitar trampas;
+        // en mercado alcista se mantiene fluido (-1.8% a -2.8%) para rotar con agilidad.
+        let btcDailyBear = false;
+        try {
+            const cache = this._btc1dMacroCache;
+            if (cache && Date.now() - cache.ts < 15 * 60_000) {
+                btcDailyBear = cache.bear;
+            }
+            else {
+                const btcK1d = await this.client.klines("BTCUSDT", "1d", { limit: 60 });
+                const closed = Array.isArray(btcK1d?.data) ? btcK1d.data.slice(0, -1) : [];
+                if (closed.length >= 50) {
+                    const closes = closed.map((c) => parseFloat(c[4] || "0"));
+                    const kEma = 2 / 51;
+                    let ema50 = closes[0];
+                    for (let i = 1; i < closes.length; i++)
+                        ema50 = closes[i] * kEma + ema50 * (1 - kEma);
+                    btcDailyBear = closes[closes.length - 1] < ema50;
+                    this._btc1dMacroCache = { ts: Date.now(), bear: btcDailyBear };
+                }
+            }
+        }
+        catch { }
+        const minDropFloor = btcDailyBear ? 3.0 : 1.8;
+        const maxDropCap = btcDailyBear ? 4.5 : 2.8;
+        const requiredDropPct = Number(Math.max(minDropFloor, Math.min(maxDropCap, range24hPct * 0.32 * cautionBoost)).toFixed(2));
         const requiredBouncePct = Number(Math.max(0.35, Math.min(1.00, atr15mPct * 0.65)).toFixed(2));
         const now = Date.now();
         this.controls.strategySettings.shadowCaptures[symbol] = {
@@ -2658,6 +2683,12 @@ export class TrailingMasterBot {
         catch { }
         let changed = false;
         const now = Date.now();
+        // 🕐 Ventanas trampa comprobadas en 5 años reales (COT): Apertura NY (07:30-10:30) y Apertura Asia (19:30-20:30)
+        // Durante esas horas el Seguro Doble SIGUE midiendo y asegurando la moneda, pero retiene el disparo real
+        // hasta que pase la descarga inicial para no comprar en plena trampa.
+        const { timeDec } = this.getCotTimeInfo();
+        const is5yDumpTrapHour = (timeDec >= 7.5 && timeDec < 10.5) ||
+            (timeDec >= 19.5 && timeDec < 20.5);
         for (const sym of keys) {
             const cap = captures[sym];
             if (!cap)
@@ -2730,6 +2761,9 @@ export class TrailingMasterBot {
                     console.log(`📸✅ [DESCUENTO DE CAPTURA ALCANZADO: ${sym}] Cayó ${maxDropFromCapturePct.toFixed(2)}% (req -${cap.requiredDropPct}%). Esperando Seguro Doble (rebote +${cap.requiredBouncePct}% + 2 velas 5m verdes + CVD >= 56%)...`);
                 }
                 if (cap.dropReached && botSpendableUsdt >= this.minUsdtToTrade) {
+                    if (is5yDumpTrapHour) {
+                        continue; // Mantiene la captura asegurada mientras termina la descarga de apertura NY / Asia
+                    }
                     const bounceFromLowPct = cap.lowestPrice > 0 ? ((curPrice - cap.lowestPrice) / cap.lowestPrice) * 100 : 0;
                     const twoGreenCandles = curPrice > openLast && closePrev > openPrev;
                     const totVol = parseFloat(last[7] || "0") + parseFloat(prev[7] || "0");
