@@ -2645,6 +2645,18 @@ export class DashboardServer {
           continue;
         }
 
+        // 3b. Escudo silencioso en MANUAL al +1.8% ROE (sin spam por Telegram):
+        //     si casi llegó al +3% y se devuelve, JAMÁS vuelve a caer al Stop-Loss en rojo (+0.35% ROE asegurado).
+        if (isManualPos && !pos.breakevenLocked && roePct >= 1.8) {
+          pos.breakevenLocked = true;
+          const beOffset = 0.0018;
+          pos.stopLossPrice =
+            pos.side === "LONG"
+              ? pos.entryPrice * (1 + beOffset)
+              : pos.entryPrice * (1 - beOffset);
+          dirtyPositions = true;
+        }
+
         // 4. Trailing Stop ATR dinámico (SIN techo fijo de TP) para Estrategia H (4H) e I (1D)
         if (pos.noFixedTp && pos.trailAtrMult > 0) {
           const isNewPeak =

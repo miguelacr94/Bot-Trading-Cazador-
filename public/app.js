@@ -4907,6 +4907,45 @@
       }
       drawScalpCanvas(data);
       updateScalpLivePnlBox();
+
+      // 🚦 Semáforo Pre-Entrada en tiempo real (evita monedas locas, extremos RSI y ping-pong)
+      const guardEl = document.getElementById("scalp-entry-guard-banner");
+      if (guardEl && Array.isArray(data.candles) && data.candles.length >= 6) {
+        const recent = data.candles.slice(-6);
+        const ranges = recent.map((c) => (c.o > 0 ? ((c.h - c.l) / c.o) * 100 : 0));
+        const avgRng = ranges.reduce((a, b) => a + b, 0) / ranges.length;
+        const maxRng = Math.max(...ranges);
+        const userSl = parseFloat(document.getElementById("scalp-sl")?.value || "0.5") || 0.5;
+        const rsiVal = typeof data.rsi === "number" ? data.rsi : 50;
+        const ema20Arr = Array.isArray(data.ema20) ? data.ema20 : [];
+        const lastEma = ema20Arr.length ? ema20Arr[ema20Arr.length - 1] : data.curPrice;
+        const aboveEma = data.curPrice >= lastEma;
+
+        const warnings = [];
+        if (avgRng > userSl * 1.35 || maxRng > 1.5) {
+          warnings.push(`⚠️ <b>Moneda muy volátil</b> (velas ${avgRng.toFixed(2)}%, pico ${maxRng.toFixed(2)}%): tu SL ${userSl}% es corto aquí; usa otra más ordenada o sube SL.`);
+        }
+        if (rsiVal < 35) {
+          warnings.push(`🚫 <b>Evita SHORT</b>: RSI en piso (${rsiVal.toFixed(0)}) — riesgo alto de rebote en contra.`);
+        } else if (rsiVal > 68) {
+          warnings.push(`🚫 <b>Evita LONG</b>: RSI en techo (${rsiVal.toFixed(0)}) — ya subió demasiado.`);
+        }
+
+        if (warnings.length > 0) {
+          guardEl.style.background = "rgba(245, 158, 11, 0.14)";
+          guardEl.style.borderColor = "rgba(245, 158, 11, 0.5)";
+          guardEl.style.color = "#fde68a";
+          guardEl.innerHTML = warnings.join("<br>");
+        } else {
+          const dirTxt = aboveEma
+            ? `<b style="color:#34d399;">LONG</b> (encima de EMA 20 · RSI ${rsiVal.toFixed(0)})`
+            : `<b style="color:#f87171;">SHORT</b> (debajo de EMA 20 · RSI ${rsiVal.toFixed(0)})`;
+          guardEl.style.background = "rgba(16, 185, 129, 0.12)";
+          guardEl.style.borderColor = "rgba(16, 185, 129, 0.4)";
+          guardEl.style.color = "#d1fae5";
+          guardEl.innerHTML = `✅ <b>Volatilidad sana</b> (velas ${avgRng.toFixed(2)}%) · Zona limpia para ${dirTxt} · Escudo BE en +1.8% y cierre auto +3%.`;
+        }
+      }
     } catch {}
   }
 
