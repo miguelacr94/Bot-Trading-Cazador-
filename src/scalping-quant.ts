@@ -17,7 +17,9 @@ export interface QuantScalpSignal {
     | "FAST_1M_MOMENTUM"
     | "WICK_REJECTION_MTF"
     | "MTF_CANDLE_CONTINUATION"
-    | "SWING_1H_BTC_MACRO_RR2";
+    | "SWING_1H_BTC_MACRO_RR2"
+    | "TREND_4H_ADX_PULLBACK"
+    | "BREAKOUT_1D_DONCHIAN20";
   fastScalp?: boolean;
   score: number;
   curPrice: number;
@@ -28,6 +30,12 @@ export interface QuantScalpSignal {
   cvd5m: number;
   rsi5m: number;
   reason: string;
+  // Parámetros institucionales para estrategias 4H/1D sin techo fijo (Trailing Stop ATR)
+  noFixedTp?: boolean;
+  trailAtrMult?: number;
+  trailInterval?: "4h" | "1d";
+  riskPct?: number;
+  maxLeverage?: number;
 }
 
 export interface TimeframeCandleSnapshot {
@@ -870,6 +878,265 @@ export function evaluateSwing1hMacroSetup(params: {
       cvd5m: Number(cvd1h.toFixed(1)),
       rsi5m: Number(r1.toFixed(1)),
       reason: `🏛️ Swing 1H (RR 1:2 | BTC 1D BAJISTA): Rechazo techo mecha sup ${(upWick * 100).toFixed(0)}%, RSI 1H ${r1.toFixed(0)}, SL -${slPct}% / TP +${tpPct}%.`,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Calcula ADX (Average Directional Index) con suavizado de Wilder (idéntico al backtest de Python).
+ */
+export function calcAdxSeries(candles: ScalpCandle[], period = 14): number[] {
+  const n = candles.length;
+  const out = new Array(n).fill(0);
+  if (n < period * 2) return out;
+
+  const alpha = 1 / period;
+  let atrS = 0;
+  let pDmS = 0;
+  let mDmS = 0;
+  let adx = 0;
+
+  for (let i = 1; i < n; i++) {
+    const cur = candles[i];
+    const prev = candles[i - 1];
+    const upMove = cur.h - prev.h;
+    const downMove = prev.l - cur.l;
+    const plusDm = upMove > downMove && upMove > 0 ? upMove : 0;
+    const minusDm = downMove > upMove && downMove > 0 ? downMove : 0;
+    const tr = Math.max(
+      cur.h - cur.l,
+      Math.abs(cur.h - prev.c),
+      Math.abs(cur.l - prev.c),
+    );
+
+    if (i === 1) {
+      atrS = tr;
+      pDmS = plusDm;
+      mDmS = minusDm;
+    } else {
+      atrS = alpha * tr + (1 - alpha) * atrS;
+      pDmS = alpha * plusDm + (1 - alpha) * pDmS;
+      mDmS = alpha * minusDm + (1 - alpha) * mDmS;
+    }
+
+    const plusDi = atrS > 0 ? (100 * pDmS) / atrS : 0;
+    const minusDi = atrS > 0 ? (100 * mDmS) / atrS : 0;
+    const diSum = plusDi + minusDi;
+    const dx = diSum > 0 ? (100 * Math.abs(plusDi - minusDi)) / diSum : 0;
+    adx = i === 1 ? dx : alpha * dx + (1 - alpha) * adx;
+    out[i] = adx;
+  }
+  return out;
+}
+
+/**
+ * Estrategia H (Validada 5 años reales 2021-2026 en quant-lab/backtest_5y_r3.py):
+ * - 5/5 años completos positivos (2022–2026), +188.9% neto a 1% riesgo (PF 1.24, MaxDD -19.8%, Sharpe 1.09).
+ * - Sobrevive estrés de slippage 0.15% (+156.8%, PF 1.20) y es rentable en LONG (+11.42) y SHORT (+7.47).
+ * - Reglas simples (sobre vela 4H CERRADA):
+ *   1. Brújula BTC 1D cerrada vs EMA50 1D (prohibido ir contra BTC macro).
+ *   2. Fuerza de tendencia ADX(14) >= 20.
+ *   3. Precio alineado con EMA50 4H + pullback toca EMA21 + cierra de vuelta a favor + mecha >= 30%.
+ *   4. SL inicial = 1.8 × ATR(4H) | SIN techo fijo de TP | Trailing Stop = 3.0 × ATR(4H) desde el pico.
+ */
+export function evaluateTrend4hPullbackSetup(params: {
+  symbol: string;
+  k4h: ScalpCandle[];
+  btc1d: ScalpCandle[];
+}): QuantScalpSignal | null {
+  const { symbol, k4h, btc1d } = params;
+  if (!Array.isArray(k4h) || k4h.length < 60 || !Array.isArray(btc1d) || btc1d.length < 55) {
+    return null;
+  }
+
+  const btcClosed = btc1d.slice(0, btc1d.length - 1);
+  const btcEma50 = calcEmaSeries(btcClosed.map((k) => k.c), 50);
+  const btcBias: "BULL" | "BEAR" =
+    btcClosed[btcClosed.length - 1].c > btcEma50[btcEma50.length - 1] ? "BULL" : "BEAR";
+
+  const livePrice = k4h[k4h.length - 1].c;
+  const closed = k4h.slice(0, k4h.length - 1);
+  const idx = closed.length - 1;
+  const k = closed[idx];
+  if (livePrice <= 0 || k.c <= 0) return null;
+
+  const closes = closed.map((c) => c.c);
+  const ema21Arr = calcEmaSeries(closes, 21);
+  const ema50Arr = calcEmaSeries(closes, 50);
+  const adxArr = calcAdxSeries(closed, 14);
+  const rsiArr = calcRsiSeries(closes, 14);
+  const atrPctArr = calcAtrPctSeries(closed, 14);
+
+  const e21 = ema21Arr[idx];
+  const e50 = ema50Arr[idx];
+  const adx = adxArr[idx];
+  const rsi = rsiArr[idx];
+  const atrPct = atrPctArr[idx];
+  if (adx < 20 || atrPct < 0.35 || atrPct > 6.5) return null;
+
+  const rng = Math.max(k.h - k.l, 1e-12);
+  const lowWick = (Math.min(k.o, k.c) - k.l) / rng;
+  const upWick = (k.h - Math.max(k.o, k.c)) / rng;
+  const slPct = Number(Math.max(0.8, Math.min(8.5, atrPct * 1.8)).toFixed(2));
+  const avgVol = closed.slice(Math.max(0, idx - 15), idx).reduce((a, b) => a + b.vol, 0) / 15;
+  const volRatio = avgVol > 0 ? k.vol / avgVol : 1;
+  const cvd = k.vol > 0 ? (k.buyVol / k.vol) * 100 : 50;
+
+  if (
+    btcBias === "BULL" &&
+    k.c > e50 &&
+    k.l <= e21 * 1.003 &&
+    k.c > e21 &&
+    lowWick >= 0.30
+  ) {
+    const score = Math.min(99, Math.round(82 + Math.min(10, (adx - 20) * 0.5) + (lowWick - 0.3) * 18));
+    return {
+      symbol,
+      side: "LONG",
+      pattern: "TREND_4H_ADX_PULLBACK",
+      fastScalp: false,
+      score,
+      curPrice: livePrice,
+      atrPct: Number(atrPct.toFixed(3)),
+      slPct,
+      tpPct: Number((slPct * 3.0).toFixed(2)), // Solo referencial para gráfico; sin techo fijo
+      volRatio: Number(volRatio.toFixed(2)),
+      cvd5m: Number(cvd.toFixed(1)),
+      rsi5m: Number(rsi.toFixed(1)),
+      noFixedTp: true,
+      trailAtrMult: 3.0,
+      trailInterval: "4h",
+      riskPct: 0.01,
+      maxLeverage: 3,
+      reason: `🏛️ 4H Tendencia + ADX ${adx.toFixed(0)} (BTC 1D ALCISTA): Pullback EMA21 + mecha inf ${(lowWick * 100).toFixed(0)}%. SL -${slPct}% | Trailing 3×ATR (sin techo).`,
+    };
+  }
+
+  if (
+    btcBias === "BEAR" &&
+    k.c < e50 &&
+    k.h >= e21 * 0.997 &&
+    k.c < e21 &&
+    upWick >= 0.30
+  ) {
+    const score = Math.min(99, Math.round(82 + Math.min(10, (adx - 20) * 0.5) + (upWick - 0.3) * 18));
+    return {
+      symbol,
+      side: "SHORT",
+      pattern: "TREND_4H_ADX_PULLBACK",
+      fastScalp: false,
+      score,
+      curPrice: livePrice,
+      atrPct: Number(atrPct.toFixed(3)),
+      slPct,
+      tpPct: Number((slPct * 3.0).toFixed(2)),
+      volRatio: Number(volRatio.toFixed(2)),
+      cvd5m: Number(cvd.toFixed(1)),
+      rsi5m: Number(rsi.toFixed(1)),
+      noFixedTp: true,
+      trailAtrMult: 3.0,
+      trailInterval: "4h",
+      riskPct: 0.01,
+      maxLeverage: 3,
+      reason: `🏛️ 4H Tendencia + ADX ${adx.toFixed(0)} (BTC 1D BAJISTA): Rebote EMA21 + mecha sup ${(upWick * 100).toFixed(0)}%. SL -${slPct}% | Trailing 3×ATR (sin techo).`,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Estrategia I (Validada 5 años reales 2021-2026 en quant-lab/backtest_5y_r3.py):
+ * - 4/5 años completos positivos (2023–2026, 2022 casi neutro -$0.18), PF 1.39, MaxDD -18.6%.
+ * - Reglas simples (sobre vela 1D CERRADA):
+ *   1. Brújula BTC 1D cerrada vs EMA50 1D.
+ *   2. Ruptura Donchian(20) de las 20 velas diarias anteriores.
+ *   3. SL inicial = 2.0 × ATR(1D) | SIN techo fijo | Trailing Stop = 2.5 × ATR(1D).
+ */
+export function evaluateDailyDonchianSetup(params: {
+  symbol: string;
+  k1d: ScalpCandle[];
+  btc1d: ScalpCandle[];
+}): QuantScalpSignal | null {
+  const { symbol, k1d, btc1d } = params;
+  if (!Array.isArray(k1d) || k1d.length < 30 || !Array.isArray(btc1d) || btc1d.length < 55) {
+    return null;
+  }
+
+  const btcClosed = btc1d.slice(0, btc1d.length - 1);
+  const btcEma50 = calcEmaSeries(btcClosed.map((k) => k.c), 50);
+  const btcBias: "BULL" | "BEAR" =
+    btcClosed[btcClosed.length - 1].c > btcEma50[btcEma50.length - 1] ? "BULL" : "BEAR";
+
+  const livePrice = k1d[k1d.length - 1].c;
+  const closed = k1d.slice(0, k1d.length - 1);
+  const idx = closed.length - 1;
+  const k = closed[idx];
+  if (idx < 21 || livePrice <= 0 || k.c <= 0) return null;
+
+  let donHi20 = -Infinity;
+  let donLo20 = Infinity;
+  for (let j = idx - 20; j < idx; j++) {
+    if (closed[j].h > donHi20) donHi20 = closed[j].h;
+    if (closed[j].l < donLo20) donLo20 = closed[j].l;
+  }
+
+  const atrPctArr = calcAtrPctSeries(closed, 14);
+  const rsiArr = calcRsiSeries(closed.map((c) => c.c), 14);
+  const atrPct = atrPctArr[idx];
+  const rsi = rsiArr[idx];
+  if (atrPct < 0.8 || atrPct > 12) return null;
+
+  const slPct = Number(Math.max(2.0, Math.min(12.0, atrPct * 2.0)).toFixed(2));
+  const avgVol = closed.slice(Math.max(0, idx - 15), idx).reduce((a, b) => a + b.vol, 0) / 15;
+  const volRatio = avgVol > 0 ? k.vol / avgVol : 1;
+  const cvd = k.vol > 0 ? (k.buyVol / k.vol) * 100 : 50;
+
+  if (btcBias === "BULL" && k.c > donHi20) {
+    return {
+      symbol,
+      side: "LONG",
+      pattern: "BREAKOUT_1D_DONCHIAN20",
+      fastScalp: false,
+      score: 90,
+      curPrice: livePrice,
+      atrPct: Number(atrPct.toFixed(3)),
+      slPct,
+      tpPct: Number((slPct * 3.0).toFixed(2)),
+      volRatio: Number(volRatio.toFixed(2)),
+      cvd5m: Number(cvd.toFixed(1)),
+      rsi5m: Number(rsi.toFixed(1)),
+      noFixedTp: true,
+      trailAtrMult: 2.5,
+      trailInterval: "1d",
+      riskPct: 0.015,
+      maxLeverage: 3,
+      reason: `🚀 1D Donchian(20) Breakout (BTC 1D ALCISTA): Rompió máximo 20d. SL -${slPct}% | Trailing 2.5×ATR (PF 1.39 en 5 años).`,
+    };
+  }
+
+  if (btcBias === "BEAR" && k.c < donLo20) {
+    return {
+      symbol,
+      side: "SHORT",
+      pattern: "BREAKOUT_1D_DONCHIAN20",
+      fastScalp: false,
+      score: 90,
+      curPrice: livePrice,
+      atrPct: Number(atrPct.toFixed(3)),
+      slPct,
+      tpPct: Number((slPct * 3.0).toFixed(2)),
+      volRatio: Number(volRatio.toFixed(2)),
+      cvd5m: Number(cvd.toFixed(1)),
+      rsi5m: Number(rsi.toFixed(1)),
+      noFixedTp: true,
+      trailAtrMult: 2.5,
+      trailInterval: "1d",
+      riskPct: 0.015,
+      maxLeverage: 3,
+      reason: `🚀 1D Donchian(20) Breakout (BTC 1D BAJISTA): Rompió mínimo 20d. SL -${slPct}% | Trailing 2.5×ATR (PF 1.39 en 5 años).`,
     };
   }
 

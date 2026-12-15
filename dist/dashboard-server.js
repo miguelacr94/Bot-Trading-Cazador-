@@ -8,7 +8,7 @@ import { Spot } from "@binance/connector";
 import { computeRealizedPnl, PNL_SYMBOLS } from "./pnl.js";
 import { marketRangesManager } from "./market-ranges.js";
 import { TelegramNotifier } from "./notifier.js";
-import { analyzeTimeframeCandles, evaluateSwing1hMacroSetup, parseBinanceKlines, } from "./scalping-quant.js";
+import { analyzeTimeframeCandles, calcAtrPctSeries, evaluateDailyDonchianSetup, evaluateTrend4hPullbackSetup, parseBinanceKlines, } from "./scalping-quant.js";
 dotenv.config();
 const PORT = parseInt(process.env.DASHBOARD_PORT || process.env.PORT || "25573", 10);
 const COP_PER_USDT = 4200;
@@ -1800,54 +1800,69 @@ export class DashboardServer {
         const scanSet = Array.from(new Set([...watchSyms, ...hotCoins.slice(0, 4).map((c) => c.symbol)]));
         return { scanSet, hotCoins };
     }
+    lastTrailAtrUpdateByPos = {};
     async findBestQuantScalpSignal(openSymbols, inverseMode) {
-        const { scanSet, hotCoins } = await this.getQuantScalpUniverse();
-        // Estrategia D (validada 90d reales: +55% a +66%, PF 1.36-1.45, positiva en ambas mitades):
-        // 8 pares mayores líquidos en 1H estrictamente alineados con BTC 1D (EMA50) + mecha >= 40% + RR 1:2
-        const swingUniverse = [
+        const { hotCoins } = await this.getQuantScalpUniverse();
+        // Portafolio Combinado Validado 5 años reales (2021-2026) en quant-lab/backtest_5y_r3.py:
+        // +127.2% neto | MaxDD -14.3% | Sharpe 1.32 | 5/5 años positivos en H (4H) y 4/5 en I (1D).
+        const hUniverse = [
             "BTCUSDT",
             "ETHUSDT",
             "SOLUSDT",
             "BNBUSDT",
-            "XRPUSDT",
-            "SUIUSDT",
             "DOGEUSDT",
             "AVAXUSDT",
+            "LINKUSDT",
         ];
-        const btc1d = await this.fetchFuturesKlinesParsed("BTCUSDT", "1d", 70);
+        const iUniverse = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT"];
+        const allSyms = Array.from(new Set([...hUniverse, ...iUniverse]));
+        const btc1d = await this.fetchFuturesKlinesParsed("BTCUSDT", "1d", 75);
         const nowMs = Date.now();
         const candidates = [];
-        await Promise.all(swingUniverse.map(async (sym) => {
+        await Promise.all(allSyms.map(async (sym) => {
             if (openSymbols.has(sym))
                 return;
             const slCoolUntil = this.lastSimSlCooldownBySymbol[sym] || 0;
             if (nowMs < slCoolUntil)
-                return; // cooldown tras SL
+                return;
             try {
-                const k1h = await this.fetchFuturesKlinesParsed(sym, "1h", 45);
-                const sig = evaluateSwing1hMacroSetup({ symbol: sym, k1h, btc1d });
-                if (sig && sig.score >= 75) {
-                    const finalSide = inverseMode
-                        ? sig.side === "LONG"
-                            ? "SHORT"
-                            : "LONG"
-                        : sig.side;
-                    candidates.push({
-                        ...sig,
-                        side: finalSide,
-                        originalSide: sig.side,
-                        isInverse: inverseMode,
-                        reason: inverseMode
-                            ? `🔄 MODO INVERSO (${sig.side}→${finalSide}): ${sig.reason}`
-                            : sig.reason,
-                    });
+                const sigList = [];
+                if (hUniverse.includes(sym)) {
+                    const k4h = await this.fetchFuturesKlinesParsed(sym, "4h", 75);
+                    const sigH = evaluateTrend4hPullbackSetup({ symbol: sym, k4h, btc1d });
+                    if (sigH)
+                        sigList.push(sigH);
+                }
+                if (iUniverse.includes(sym)) {
+                    const k1d = sym === "BTCUSDT" ? btc1d : await this.fetchFuturesKlinesParsed(sym, "1d", 40);
+                    const sigI = evaluateDailyDonchianSetup({ symbol: sym, k1d, btc1d });
+                    if (sigI)
+                        sigList.push(sigI);
+                }
+                for (const sig of sigList) {
+                    if (sig.score >= 75) {
+                        const finalSide = inverseMode
+                            ? sig.side === "LONG"
+                                ? "SHORT"
+                                : "LONG"
+                            : sig.side;
+                        candidates.push({
+                            ...sig,
+                            side: finalSide,
+                            originalSide: sig.side,
+                            isInverse: inverseMode,
+                            reason: inverseMode
+                                ? `🔄 MODO INVERSO (${sig.side}→${finalSide}): ${sig.reason}`
+                                : sig.reason,
+                        });
+                    }
                 }
             }
             catch { }
         }));
         candidates.sort((a, b) => b.score - a.score);
         const best = candidates[0] || null;
-        return { bestSignal: best, scanSet: swingUniverse, hotCoins };
+        return { bestSignal: best, scanSet: allSyms, hotCoins };
     }
     /**
      * Escáner 24/7 en segundo plano para Auto-Entradas Cuantitativas (corre incluso con el navegador cerrado).
@@ -1880,25 +1895,33 @@ export class DashboardServer {
             return;
         const nowMs = Date.now();
         const lastSymTs = this.lastAutoEntryBySymbol[bestSignal.symbol] || 0;
-        // Cooldown 1 hora por moneda (1 entrada máximo por vela 1H cerrada)
-        if (nowMs - lastSymTs < 3_600_000)
+        // Cooldown según temporalidad (4H en Estrategia H, 24H en Estrategia I) para no repetir la misma vela
+        const coolMs = bestSignal.trailInterval === "1d" ? 24 * 3_600_000 : 4 * 3_600_000;
+        if (nowMs - lastSymTs < coolMs)
             return;
-        const maxMarginByRisk = Math.max(2.5, Number(((st.startingBalanceUsdt || 10) * 0.25).toFixed(2)));
-        const marginUsdt = Math.max(1, Math.min(maxMarginByRisk, parseFloat(String(st.autoEntryMarginUsdt || st.defaultMarginPerTrade || 2.5)) || 2.5));
-        const leverage = Math.max(1, Math.min(20, parseInt(String(st.autoEntryLeverage || st.defaultLeverage || 5), 10) || 5));
-        const slPct = bestSignal.slPct || 1.2;
-        const tpPct = bestSignal.tpPct || Number((slPct * 2.0).toFixed(2));
-        const notional = marginUsdt * leverage;
-        const openFee = notional * 0.0005;
         const entryP = bestSignal.curPrice;
         if (entryP <= 0)
             return;
+        const slPct = bestSignal.slPct || 2.5;
+        const tpPct = bestSignal.tpPct || Number((slPct * 3.0).toFixed(2));
+        // Sizing institucional por riesgo fijo (1.0% en 4H, 1.5% en 1D), tope 3x apalancamiento
+        const curEquity = Math.max(1, st.virtualBalanceUsdt || st.startingBalanceUsdt || 10);
+        const riskPct = typeof bestSignal.riskPct === "number" ? bestSignal.riskPct : 0.01;
+        const maxLev = typeof bestSignal.maxLeverage === "number" ? bestSignal.maxLeverage : 3;
+        const riskUsd = curEquity * riskPct;
+        const rawNotional = slPct > 0 ? riskUsd / (slPct / 100) : curEquity * maxLev;
+        const maxNotional = curEquity * maxLev;
+        const notional = Number(Math.max(2.0, Math.min(rawNotional, maxNotional)).toFixed(2));
+        const leverage = Math.max(1, Math.min(maxLev, 3));
+        const marginUsdt = Number(Math.max(1.0, notional / leverage).toFixed(2));
+        const openFee = notional * 0.0005;
         const stopLossPrice = bestSignal.side === "LONG" ? entryP * (1 - slPct / 100) : entryP * (1 + slPct / 100);
         const tpPrice = bestSignal.side === "LONG" ? entryP * (1 + tpPct / 100) : entryP * (1 - tpPct / 100);
         const newPos = {
             id: `sim_auto_${bestSignal.symbol}_${nowMs}`,
             symbol: bestSignal.symbol,
             side: bestSignal.side,
+            pattern: bestSignal.pattern || "TREND_4H_ADX_PULLBACK",
             entryPrice: entryP,
             marginUsdt,
             leverage,
@@ -1907,19 +1930,20 @@ export class DashboardServer {
             contracts: notional / entryP,
             stopLossPrice,
             stopLossPct: slPct,
-            trailingTriggerPrice: tpPrice,
+            trailingTriggerPrice: bestSignal.noFixedTp ? 0 : tpPrice,
             trailingTriggerPct: tpPct,
             trailingCallbackPct: 0.22,
-            trailingActive: false,
+            trailingActive: !!bestSignal.noFixedTp,
+            noFixedTp: !!bestSignal.noFixedTp,
+            trailAtrMult: bestSignal.trailAtrMult || 0,
+            trailInterval: bestSignal.trailInterval || "4h",
             peakPrice: entryP,
-            trailingStopPrice: null,
+            trailingStopPrice: bestSignal.noFixedTp ? stopLossPrice : null,
             openTime: nowMs,
             status: "OPEN",
             manualExitOnly: true,
-            fastScalp: !!bestSignal.fastScalp,
-            rationale: bestSignal.fastScalp
-                ? `⚡ Micro-Scalp 1m (${bestSignal.score}/100 | SL -${slPct}%)`
-                : `🤖 Quant ${bestSignal.pattern === "SQUEEZE_BREAKOUT" ? "Squeeze" : "Pullback 1m"} (${bestSignal.score}/100 | SL ATR -${slPct}%)`,
+            fastScalp: false,
+            rationale: bestSignal.reason,
         };
         let opened = false;
         await this.withSimLock(() => {
@@ -2095,6 +2119,31 @@ export class DashboardServer {
             if (curP > 0)
                 livePriceMap[sym] = curP;
         }));
+        // Pre-cargar ATR actualizado (máx 1 vez cada 5 min por posición) para posiciones 4H/1D con Trailing Stop ATR sin techo
+        const atrMap = {};
+        const nowPreMs = Date.now();
+        await Promise.all(snapshotPositions
+            .filter((p) => p.status === "OPEN" && p.noFixedTp && p.trailAtrMult > 0)
+            .map(async (p) => {
+            const lastUpd = this.lastTrailAtrUpdateByPos[p.id] || 0;
+            if (nowPreMs - lastUpd < 5 * 60_000)
+                return;
+            try {
+                const iv = p.trailInterval === "1d" ? "1d" : "4h";
+                const kl = await this.fetchFuturesKlinesParsed(p.symbol, iv, 30);
+                if (kl.length >= 20) {
+                    const closed = kl.slice(0, kl.length - 1);
+                    const atrPctArr = calcAtrPctSeries(closed, 14);
+                    const lastC = closed[closed.length - 1].c;
+                    const atrAbs = lastC * (atrPctArr[atrPctArr.length - 1] / 100);
+                    if (atrAbs > 0) {
+                        atrMap[p.id] = atrAbs;
+                        this.lastTrailAtrUpdateByPos[p.id] = nowPreMs;
+                    }
+                }
+            }
+            catch { }
+        }));
         // 2. Re-leer disco DENTRO del lock y aplicar cambios SOLO por pos.id (sin sobrescribir nuevas entradas)
         const notificationsToSend = [];
         const tradesToCloud = [];
@@ -2148,13 +2197,14 @@ export class DashboardServer {
                 const exitFee = pos.notionalUsdt * 0.0005;
                 const netPnl = grossPnl - openFee - exitFee;
                 const roePct = pos.marginUsdt > 0 ? (netPnl / pos.marginUsdt) * 100 : 0;
-                // 1. Verificar Stop-Loss inmediato / Liquidación / Take-Profit 1:2 exacto (sin cortar antes de tiempo)
+                // 1. Verificar Stop-Loss inmediato / Liquidación / Take-Profit 1:2 (solo en manual / sin Trailing infinito)
                 const hitSl = pos.stopLossPrice > 0 &&
                     (pos.side === "LONG"
                         ? curP <= pos.stopLossPrice
                         : curP >= pos.stopLossPrice);
                 const hitLiq = roePct <= -90;
-                const hitTp = pos.trailingTriggerPrice > 0 &&
+                const hitTp = !pos.noFixedTp &&
+                    pos.trailingTriggerPrice > 0 &&
                     (pos.side === "LONG"
                         ? curP >= pos.trailingTriggerPrice
                         : curP <= pos.trailingTriggerPrice);
@@ -2234,6 +2284,31 @@ export class DashboardServer {
                         `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
                         `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
                         `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede perder; meta TP 1:2 en <code>$${Number(pos.trailingTriggerPrice).toFixed(4)}</code>).`);
+                }
+                // 4. Trailing Stop ATR dinámico (SIN techo fijo de TP) para Estrategia H (4H) e I (1D)
+                if (pos.noFixedTp && pos.trailAtrMult > 0) {
+                    const isNewPeak = pos.side === "LONG"
+                        ? curP > (pos.peakPrice || pos.entryPrice)
+                        : curP < (pos.peakPrice || pos.entryPrice);
+                    if (isNewPeak) {
+                        pos.peakPrice = curP;
+                        dirtyPositions = true;
+                    }
+                    const atrAbs = atrMap[pos.id];
+                    if (atrAbs && atrAbs > 0) {
+                        const pk = pos.peakPrice || pos.entryPrice;
+                        const candidateSl = pos.side === "LONG"
+                            ? pk - pos.trailAtrMult * atrAbs
+                            : pk + pos.trailAtrMult * atrAbs;
+                        const improved = pos.side === "LONG"
+                            ? candidateSl > pos.stopLossPrice
+                            : candidateSl < pos.stopLossPrice;
+                        if (improved) {
+                            pos.stopLossPrice = candidateSl;
+                            pos.trailingStopPrice = candidateSl;
+                            dirtyPositions = true;
+                        }
+                    }
                 }
                 kept.push(pos);
             }
