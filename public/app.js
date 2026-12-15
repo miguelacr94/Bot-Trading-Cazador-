@@ -5182,11 +5182,32 @@
         `<span>🛡️ Riesgo: <b style="color:#f87171;">-${slRoe.toFixed(1)}% (-$${slUsd.toFixed(3)})</b></span>` +
         `<span>🎯 Meta: <b style="color:#34d399;">+${tpRoe.toFixed(1)}% (+$${tpUsd.toFixed(3)})</b></span>`;
     };
-    ["scalp-margin", "scalp-lev", "scalp-sl", "scalp-tp"].forEach((id) => {
+    const PREF_KEY = "fut_manual_defaults_v1";
+    const fieldIds = ["scalp-margin", "scalp-lev", "scalp-sl", "scalp-tp"];
+    // Restaurar valores guardados o predefinidos (2.5 USDT | 5x | SL 0.5% | TP 1.3%)
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREF_KEY) || "{}");
+      const defaults = { "scalp-margin": "2.5", "scalp-lev": "5", "scalp-sl": "0.5", "scalp-tp": "1.3" };
+      fieldIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = saved[id] || defaults[id];
+      });
+    } catch {}
+    const savePrefs = () => {
+      try {
+        const obj = {};
+        fieldIds.forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) obj[id] = el.value;
+        });
+        localStorage.setItem(PREF_KEY, JSON.stringify(obj));
+      } catch {}
+    };
+    fieldIds.forEach((id) => {
       const el = document.getElementById(id);
       if (el) {
-        el.addEventListener("input", updateRrPreview);
-        el.addEventListener("change", updateRrPreview);
+        el.addEventListener("input", () => { savePrefs(); updateRrPreview(); });
+        el.addEventListener("change", () => { savePrefs(); updateRrPreview(); });
       }
     });
     updateRrPreview();
