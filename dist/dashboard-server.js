@@ -2270,20 +2270,33 @@ export class DashboardServer {
                     dirtyPositions = true;
                     continue;
                 }
-                // 3. Auto-Breakeven SOLO en Manual al llegar a mitad del camino (+3.0% ROE):
-                //    asegura +0.50% ROE (ya nunca pierde) mientras deja correr hasta el TP 1:2 (+6.0% ROE).
-                if (isManualPos && !pos.breakevenLocked && roePct >= 3.0) {
-                    pos.breakevenLocked = true;
-                    const beOffset = 0.002;
-                    pos.stopLossPrice =
-                        pos.side === "LONG"
-                            ? pos.entryPrice * (1 + beOffset)
-                            : pos.entryPrice * (1 - beOffset);
+                // 3. Cierre automático INMEDIATO en operaciones MANUALES al alcanzar >= +3.0% ROE (cobra de una vez)
+                if (isManualPos && roePct >= 3.0) {
+                    const closedTrade = {
+                        id: pos.id,
+                        symbol: pos.symbol,
+                        side: pos.side,
+                        entryPrice: pos.entryPrice,
+                        exitPrice: curP,
+                        marginUsdt: pos.marginUsdt,
+                        leverage: pos.leverage,
+                        notionalUsdt: pos.notionalUsdt,
+                        openTime: pos.openTime,
+                        closeTime: nowMs,
+                        durationMin: Math.max(1, Math.round((nowMs - pos.openTime) / 60000)),
+                        exitReason: "TAKE_PROFIT_3PCT",
+                        grossPnlUsdt: Number(grossPnl.toFixed(4)),
+                        feesUsdt: Number((openFee + exitFee).toFixed(4)),
+                        netPnlUsdt: Number(netPnl.toFixed(4)),
+                        roePct: Number(roePct.toFixed(2)),
+                    };
+                    closedItems.push({
+                        trade: closedTrade,
+                        creditBack: pos.marginUsdt + grossPnl - exitFee,
+                        reasonLabel: "🎯 GANANCIA COBRADA AUTOMÁTICAMENTE (+3% ROE — MANUAL)",
+                    });
                     dirtyPositions = true;
-                    notificationsToSend.push(`🔒 <b>BREAKEVEN ACTIVADO (+3% ROE — MANUAL)</b>\n\n` +
-                        `• Moneda: <b>${pos.symbol}</b> (${pos.side} ${pos.leverage}x)\n` +
-                        `• Ganancia viva: <b>+${netPnl.toFixed(3)} USDT (+${roePct.toFixed(1)}% ROE)</b>\n` +
-                        `• 🛡️ Nuevo SL asegurado: <code>$${pos.stopLossPrice.toFixed(4)}</code> (ya NO puede perder; meta TP 1:2 en <code>$${Number(pos.trailingTriggerPrice).toFixed(4)}</code>).`);
+                    continue;
                 }
                 // 4. Trailing Stop ATR dinámico (SIN techo fijo de TP) para Estrategia H (4H) e I (1D)
                 if (pos.noFixedTp && pos.trailAtrMult > 0) {
