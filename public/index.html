@@ -4550,9 +4550,12 @@
           <div class="fut-order-card">
             <!-- Tarjeta de Operación en Vivo arriba en móvil para ver PnL junto al gráfico -->
             <div id="scalp-live-pnl-box" style="background:#0b0f19; border:1px solid rgba(56,189,248,0.2); border-radius:10px; padding:10px;">
-              <div style="font-size:11px; font-weight:800; color:#94a3b8; margin-bottom:5px; display:flex; justify-content:space-between;">
+              <div style="font-size:11px; font-weight:800; color:#94a3b8; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
                 <span>📊 Tu Operación en Vivo</span>
-                <span style="color:#34d399; font-size:10px;">Breakeven +3% · TP 1:2</span>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <span style="color:#34d399; font-size:10px;">BE +3% · TP 1:2</span>
+                  <button id="btn-fut-float-pip" type="button" style="background:rgba(56,189,248,0.16); border:1px solid rgba(56,189,248,0.45); color:#7dd3fc; font-size:10.5px; font-weight:800; padding:3px 8px; border-radius:6px; cursor:pointer;" title="Abrir ventana flotante siempre encima en tu PC (se actualiza incluso si operas desde el móvil)">🪟 Flotar en PC</button>
+                </div>
               </div>
               <div id="scalp-live-pnl-content" style="font-size:12px; color:#cbd5e1;">Sin posición abierta. Toca <b>LONG</b> (sube) o <b>SHORT</b> (baja).</div>
             </div>
@@ -5249,7 +5252,7 @@
 
   </div>
 
-  <script src="/app.js?v=20261215_mobile_broker_app"></script>
+  <script src="/app.js?v=20261215_floating_pip"></script>
   <script src="/practice-simulator.js?v=20261107_edu"></script>
 <!-- MODAL DE TRANSFERENCIA DE SALDO (BOT <-> MANUAL) -->
   <div id="wallet-transfer-modal" style="display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(6px); z-index: 99999; align-items: center; justify-content: center; padding: 20px;">

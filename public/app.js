@@ -4659,6 +4659,9 @@
         boxEl.dataset.posKey = "empty";
         boxEl.innerHTML = `Sin posición abierta en simulador. Analiza las tarjetas del Tutor y presiona <b>ENTRAR YA</b>, <b>LONG</b> o <b>SHORT</b>.`;
       }
+      if (typeof window._syncFuturesFloatingPip === "function") {
+        window._syncFuturesFloatingPip();
+      }
       return;
     }
 
@@ -4740,6 +4743,9 @@
         btnEl.textContent = `⚡ SALIR VOLUNTARIAMENTE (${sign}$${liveNet.toFixed(3)} | ${sign}${roe.toFixed(1)}%)`;
       }
     });
+    if (typeof window._syncFuturesFloatingPip === "function") {
+      window._syncFuturesFloatingPip();
+    }
   }
 
   function drawScalpCanvas(data) {
@@ -4926,6 +4932,16 @@
     });
 
     const openManualOrder = async (side) => {
+      // Auto-abrir ventana flotante siempre encima en PC al abrir operación (si el usuario no la cerró manualmente)
+      if (
+        window.innerWidth > 768 &&
+        "documentPictureInPicture" in window &&
+        (!window._futPipWin || window._futPipWin.closed) &&
+        !window._futPipUserClosed &&
+        typeof window.openFuturesFloatingWidget === "function"
+      ) {
+        window.openFuturesFloatingWidget(true);
+      }
       const symbol = symEl.value || "SOLUSDT";
       const marginUsdt = parseFloat(document.getElementById("scalp-margin")?.value || "2.5");
       const leverage = parseInt(document.getElementById("scalp-lev")?.value || "5", 10);
@@ -5077,7 +5093,8 @@
     if (!scalpLiveTickerTimer) {
       scalpLiveTickerTimer = setInterval(() => {
         const tabFut = document.getElementById("tab-futures");
-        if (tabFut && tabFut.classList.contains("active")) {
+        const pipOpen = window._futPipWin && !window._futPipWin.closed;
+        if ((tabFut && tabFut.classList.contains("active")) || pipOpen) {
           refreshScalpLivePrices();
         }
       }, 1500);
@@ -5136,6 +5153,191 @@
     updateRrPreview();
   }
 
+  function initFloatingPipWidget() {
+    window._futPipWin = null;
+    window._futPipUserClosed = false;
+
+    const updateFloatBtnLabel = () => {
+      const btn = document.getElementById("btn-fut-float-pip");
+      if (!btn) return;
+      const isOpen = window._futPipWin && !window._futPipWin.closed;
+      btn.textContent = isOpen ? "🪟 Flotando (ON)" : "🪟 Flotar en PC";
+      btn.style.background = isOpen ? "rgba(16,185,129,0.22)" : "rgba(56,189,248,0.16)";
+      btn.style.borderColor = isOpen ? "rgba(16,185,129,0.6)" : "rgba(56,189,248,0.45)";
+      btn.style.color = isOpen ? "#34d399" : "#7dd3fc";
+    };
+
+    window._syncFuturesFloatingPip = () => {
+      const pipWin = window._futPipWin;
+      if (!pipWin || pipWin.closed) {
+        updateFloatBtnLabel();
+        return;
+      }
+      const doc = pipWin.document;
+      const bodyEl = doc.getElementById("pip-fut-body");
+      const balEl = doc.getElementById("pip-fut-bal");
+      if (!bodyEl) return;
+
+      const curBalText = document.getElementById("fut-dev-cur-balance")?.textContent || "$10.000 USDT";
+      if (balEl) balEl.textContent = curBalText;
+
+      const positions = (window._latestFutPositions || []).filter(
+        (p) => !window._simClosingIds.has(p.id || p.symbol)
+      );
+
+      if (positions.length === 0) {
+        if (bodyEl.dataset.posKey !== "empty") {
+          bodyEl.dataset.posKey = "empty";
+          bodyEl.innerHTML = `<div style="padding:14px 10px; text-align:center; color:#94a3b8; font-size:12px; line-height:1.45;">
+            📡 <b style="color:#e2e8f0;">Escuchando operaciones en vivo…</b><br>
+            Abre en el <b>PC</b> o en el <b>Móvil</b> y aparecerá aquí al instante encima de todo.
+          </div>`;
+        }
+        return;
+      }
+
+      const posKey = positions.map((p) => p.id || p.symbol).join("|");
+      if (bodyEl.dataset.posKey !== posKey) {
+        bodyEl.dataset.posKey = posKey;
+        bodyEl.innerHTML = positions.map((pos) => {
+          const pid = pos.id || pos.symbol;
+          const sideColor = pos.side === "LONG" ? "#34d399" : "#f87171";
+          return `
+            <div class="pip-card" data-pos-id="${pid}" style="border:1px solid rgba(148,163,184,0.35); background:#111827; border-radius:10px; padding:10px; margin-bottom:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                <span style="font-size:13px;"><b>${pos.symbol}</b> <b style="color:${sideColor};">${pos.side} ${pos.leverage}x</b></span>
+                <b class="pip-net" style="font-size:15px;">$0.000</b>
+              </div>
+              <div class="pip-row" style="display:flex; justify-content:space-between; font-size:12px; font-weight:800; margin-bottom:5px;">
+                <span class="pip-move">Precio: 0.00%</span>
+                <span class="pip-roe">ROE: 0.00%</span>
+              </div>
+              <div style="font-size:10.5px; color:#94a3b8; display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px; margin-bottom:8px;">
+                <span>Ent: $${pos.entryPrice.toFixed(4)}</span>
+                <span>Vivo: <b class="pip-price" style="color:#f8fafc;">$${pos.entryPrice.toFixed(4)}</b></span>
+                <span style="color:#f87171;">SL: $${pos.stopLossPrice.toFixed(4)}</span>
+                <span style="color:#34d399;">TP: $${pos.trailingTriggerPrice.toFixed(4)}</span>
+              </div>
+              <button type="button" class="pip-close-btn" data-id="${pid}" data-symbol="${pos.symbol}" style="width:100%; background:#ef4444; color:#fff; border:none; padding:8px; border-radius:7px; font-size:12px; font-weight:800; cursor:pointer;">⚡ SALIR VOLUNTARIAMENTE</button>
+            </div>
+          `;
+        }).join("");
+
+        bodyEl.querySelectorAll(".pip-close-btn").forEach((btn) => {
+          btn.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            closeSimulatedPosition(btn.dataset.id, btn, btn.dataset.symbol);
+          });
+        });
+      }
+
+      positions.forEach((pos) => {
+        const pid = pos.id || pos.symbol;
+        const card = Array.from(bodyEl.querySelectorAll(".pip-card")).find((el) => el.dataset.posId === pid);
+        if (!card) return;
+        const liveTickerP = window._scalpLivePrices && window._scalpLivePrices[pos.symbol];
+        const chartP = lastScalpChartData && lastScalpChartData.symbol === pos.symbol ? lastScalpChartData.curPrice : 0;
+        const curP = liveTickerP || chartP || pos.curPrice || pos.entryPrice;
+        const pctMove = pos.side === "LONG"
+          ? (curP - pos.entryPrice) / pos.entryPrice
+          : (pos.entryPrice - curP) / pos.entryPrice;
+        const priceMovePct = pctMove * 100;
+        const liveGross = pos.notionalUsdt * pctMove;
+        const openFee = pos.openFeeUsdt !== undefined ? pos.openFeeUsdt : pos.notionalUsdt * 0.0005;
+        const exitFee = pos.notionalUsdt * 0.0005;
+        const liveNet = liveGross - openFee - exitFee;
+        const roe = pos.marginUsdt > 0 ? (liveNet / pos.marginUsdt) * 100 : 0;
+        const isWin = liveNet >= 0;
+        const color = isWin ? "#34d399" : "#f87171";
+        const sign = isWin ? "+" : "";
+        const pSign = priceMovePct >= 0 ? "+" : "";
+
+        card.style.borderColor = isWin ? "rgba(16,185,129,0.55)" : "rgba(239,68,68,0.55)";
+        card.style.background = isWin ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.12)";
+        const netEl = card.querySelector(".pip-net");
+        if (netEl) { netEl.textContent = `${sign}$${liveNet.toFixed(3)} USDT`; netEl.style.color = color; }
+        const rowEl = card.querySelector(".pip-row");
+        if (rowEl) rowEl.style.color = color;
+        const moveEl = card.querySelector(".pip-move");
+        if (moveEl) moveEl.textContent = `Precio: ${pSign}${priceMovePct.toFixed(2)}%`;
+        const roeEl = card.querySelector(".pip-roe");
+        if (roeEl) roeEl.textContent = `ROE: ${sign}${roe.toFixed(2)}%`;
+        const priceEl = card.querySelector(".pip-price");
+        if (priceEl) priceEl.textContent = `$${curP.toFixed(4)}`;
+        const btnEl = card.querySelector(".pip-close-btn");
+        if (btnEl && !btnEl.disabled) {
+          btnEl.style.background = isWin ? "linear-gradient(135deg,#10b981,#059669)" : "#ef4444";
+          btnEl.textContent = `⚡ SALIR (${sign}$${liveNet.toFixed(3)} | ${sign}${roe.toFixed(1)}%)`;
+        }
+      });
+    };
+
+    window.openFuturesFloatingWidget = async (isAutoTrigger = false) => {
+      try {
+        if (window._futPipWin && !window._futPipWin.closed) {
+          window._futPipWin.focus();
+          return;
+        }
+        let pipWin = null;
+        if ("documentPictureInPicture" in window) {
+          pipWin = await window.documentPictureInPicture.requestWindow({
+            width: 350,
+            height: 295,
+          });
+        } else if (!isAutoTrigger) {
+          pipWin = window.open("", "FuturosFlotante", "width=360,height=320,resizable=yes");
+          if (!pipWin) {
+            if (typeof showToast === "function") showToast("⚠️ Usa Chrome, Edge o Brave para ventana flotante siempre encima.");
+            return;
+          }
+        } else {
+          return;
+        }
+
+        window._futPipWin = pipWin;
+        window._futPipUserClosed = false;
+        pipWin.document.title = "⚡ Futuros en Vivo";
+        pipWin.document.body.style.cssText =
+          "margin:0; padding:10px; background:#0b0e14; color:#f8fafc; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; overflow-y:auto;";
+        pipWin.document.body.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid rgba(255,255,255,0.1);">
+            <span style="font-size:12px; font-weight:800; color:#38bdf8;">⚡ FUTUROS EN VIVO</span>
+            <span id="pip-fut-bal" style="font-size:12px; font-weight:800; color:#34d399;">$10.000 USDT</span>
+          </div>
+          <div id="pip-fut-body"></div>
+        `;
+        pipWin.addEventListener("pagehide", () => {
+          window._futPipWin = null;
+          window._futPipUserClosed = true;
+          updateFloatBtnLabel();
+        });
+        updateFloatBtnLabel();
+        window._syncFuturesFloatingPip();
+        refreshScalpLivePrices();
+      } catch (e) {
+        if (!isAutoTrigger && typeof showToast === "function") {
+          showToast("⚠️ Tu navegador bloqueó la ventana flotante. Usa Chrome, Edge o Brave en PC.");
+        }
+      }
+    };
+
+    const floatBtn = document.getElementById("btn-fut-float-pip");
+    if (floatBtn) {
+      floatBtn.addEventListener("click", () => {
+        if (window._futPipWin && !window._futPipWin.closed) {
+          window._futPipWin.close();
+          window._futPipWin = null;
+          window._futPipUserClosed = true;
+          updateFloatBtnLabel();
+        } else {
+          window._futPipUserClosed = false;
+          window.openFuturesFloatingWidget(false);
+        }
+      });
+    }
+  }
+
+  initFloatingPipWidget();
   initMobileBrokerFuturesUI();
   initScalpTrainer();
   initMarketRangesModule();
