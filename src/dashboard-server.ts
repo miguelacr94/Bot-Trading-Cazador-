@@ -2616,8 +2616,13 @@ export class DashboardServer {
           continue;
         }
 
-        // 3. Cierre automático INMEDIATO en operaciones MANUALES al alcanzar >= +3.0% ROE (cobra de una vez)
-        if (isManualPos && roePct >= 3.0) {
+        // 3. Cierre automático INMEDIATO en operaciones MANUALES modo 5m al alcanzar >= +3.0% ROE
+        //    (En modos 15m / 1H / 4H o TP >= 1.6% NO corta en +3%: deja correr hasta el TP grande con escudo holgado)
+        const allowAutoClose3 =
+          pos.autoClose3Pct !== undefined
+            ? !!pos.autoClose3Pct
+            : (pos.trailingTriggerPct || 1.3) < 1.6;
+        if (isManualPos && allowAutoClose3 && roePct >= 3.0) {
           const closedTrade = {
             id: pos.id,
             symbol: pos.symbol,
@@ -2639,18 +2644,23 @@ export class DashboardServer {
           closedItems.push({
             trade: closedTrade,
             creditBack: pos.marginUsdt + grossPnl - exitFee,
-            reasonLabel: "🎯 GANANCIA COBRADA AUTOMÁTICAMENTE (+3% ROE — MANUAL)",
+            reasonLabel: "🎯 GANANCIA COBRADA AUTOMÁTICAMENTE (+3% ROE — 5m)",
           });
           dirtyPositions = true;
           continue;
         }
 
-        // 3b. Escudo DINÁMICO en ganancia (MANUAL):
-        //     Apenas supera +1.2% ROE, el Stop-Loss persigue tu ganancia siempre 0.9% ROE detrás del pico
-        //     (mínimo +0.30% ROE neto asegurado), subiendo escalón a escalón sin retroceder nunca hasta el cierre +3.0%.
-        if (isManualPos && roePct >= 1.2) {
+        // 3b. Escudo DINÁMICO en ganancia (MANUAL — calibrado según modo 5m / 15m / 1H / 4H):
+        //     5m: activa +1.2% ROE (persigue 0.9%) | 15m: +2.5% (1.5%) | 1H: +4.0% (2.2%) | 4H: +5.0% (3.0%)
+        const shieldTrigger =
+          typeof pos.shieldTriggerRoe === "number" ? pos.shieldTriggerRoe : 1.2;
+        const shieldTrail =
+          typeof pos.shieldTrailRoe === "number" ? pos.shieldTrailRoe : 0.9;
+        const shieldMin =
+          typeof pos.shieldMinRoe === "number" ? pos.shieldMinRoe : 0.3;
+        if (isManualPos && roePct >= shieldTrigger) {
           const lev = pos.leverage || 5;
-          const lockedRoe = Math.max(0.3, roePct - 0.9);
+          const lockedRoe = Math.max(shieldMin, roePct - shieldTrail);
           const lockPriceMove = (lockedRoe / lev + 0.1) / 100; // +0.10% cubre comisiones ida+vuelta
           const candidateSl =
             pos.side === "LONG"
@@ -4098,7 +4108,7 @@ export class DashboardServer {
             )
               .trim()
               .toUpperCase();
-            const interval = ["1m", "5m", "15m"].includes(
+            const interval = ["1m", "5m", "15m", "1h", "4h"].includes(
               String(parsedUrl.searchParams.get("interval") || "5m"),
             )
               ? String(parsedUrl.searchParams.get("interval") || "5m")
@@ -5008,6 +5018,28 @@ export class DashboardServer {
                 ? curPrice * (1 + tpPct / 100)
                 : curPrice * (1 - tpPct / 100);
 
+            const rawMode = String(data.tradeMode || "").toLowerCase();
+            const tradeMode: "5m" | "15m" | "1h" | "4h" =
+              rawMode === "5m" || rawMode === "15m" || rawMode === "1h" || rawMode === "4h"
+                ? rawMode
+                : tpPct >= 4.5
+                  ? "4h"
+                  : tpPct >= 2.8
+                    ? "1h"
+                    : tpPct >= 1.6
+                      ? "15m"
+                      : "5m";
+            const modeRules: Record<
+              "5m" | "15m" | "1h" | "4h",
+              { label: string; autoClose3Pct: boolean; trigger: number; trail: number; min: number }
+            > = {
+              "5m": { label: "Scalping 5m", autoClose3Pct: true, trigger: 1.2, trail: 0.9, min: 0.3 },
+              "15m": { label: "Intradía 15m", autoClose3Pct: false, trigger: 2.5, trail: 1.5, min: 0.4 },
+              "1h": { label: "Swing 1H", autoClose3Pct: false, trigger: 4.0, trail: 2.2, min: 0.5 },
+              "4h": { label: "Tendencia 4H", autoClose3Pct: false, trigger: 5.0, trail: 3.0, min: 0.8 },
+            };
+            const mCfg = modeRules[tradeMode];
+
             const pos = {
               id: `sim_manual_${sym}_${Date.now()}`,
               symbol: sym,
@@ -5028,7 +5060,12 @@ export class DashboardServer {
               trailingStopPrice: null,
               openTime: Date.now(),
               status: "OPEN",
-              rationale: `Scalping Manual (${leverage}x | SL -${slPct}% | TP +${tpPct}%)`,
+              tradeMode,
+              autoClose3Pct: mCfg.autoClose3Pct,
+              shieldTriggerRoe: mCfg.trigger,
+              shieldTrailRoe: mCfg.trail,
+              shieldMinRoe: mCfg.min,
+              rationale: `${mCfg.label} Manual (${leverage}x | SL -${slPct}% | TP +${tpPct}%)`,
             };
 
             let openErr: string | null = null;

@@ -4986,11 +4986,13 @@
       const leverage = parseInt(document.getElementById("scalp-lev")?.value || "5", 10);
       const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.5");
       const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "1.3");
+      const activeModeBtn = document.querySelector("#scalp-mode-selector .scalp-mode-btn.active");
+      const tradeMode = activeModeBtn ? activeModeBtn.dataset.mode : "5m";
       try {
         const res = await fetch("/api/futures/sim-manual-open", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ symbol, side, marginUsdt, leverage, slPct, tpPct })
+          body: JSON.stringify({ symbol, side, marginUsdt, leverage, slPct, tpPct, tradeMode })
         });
         const d = await res.json();
         if (res.ok && d.success) {
@@ -5163,39 +5165,76 @@
       });
     }
 
-    // 2. Calculadora didáctica en vivo de Riesgo vs Meta (RR 1:2 neto con comisiones 0.10%)
+    // 2. Modos de Operación (5m / 15m / 1H / 4H) + Calculadora didáctica en vivo de Riesgo vs Meta
+    const TRADE_MODES = {
+      "5m": {
+        label: "⚡ Scalping 5m",
+        tf: "5m",
+        lev: "5",
+        sl: "0.5",
+        tp: "1.3",
+        autoClose3: true,
+        desc: "⚡ <b>Scalping 5m:</b> 5x · SL 0.5% · Auto-cierre rápido al +3.0% ROE · Escudo desde +1.2% ROE (persigue 0.9%).",
+      },
+      "15m": {
+        label: "⏱️ Intradía 15m",
+        tf: "15m",
+        lev: "4",
+        sl: "0.9",
+        tp: "2.2",
+        autoClose3: false,
+        desc: "⏱️ <b>Intradía 15m:</b> 4x · SL 0.9% · TP 2.2% (sin techo +3%) · Escudo holgado desde +2.5% ROE.",
+      },
+      "1h": {
+        label: "🌊 Swing 1H",
+        tf: "1h",
+        lev: "3",
+        sl: "1.5",
+        tp: "3.5",
+        autoClose3: false,
+        desc: "🌊 <b>Swing 1H (Recomendado):</b> 3x · SL 1.5% · TP 3.5% (sin techo +3%) · Escudo holgado desde +4.0% ROE.",
+      },
+      "4h": {
+        label: "🏔️ Tendencia 4H",
+        tf: "4h",
+        lev: "2",
+        sl: "2.5",
+        tp: "6.0",
+        autoClose3: false,
+        desc: "🏔️ <b>Tendencia 4H:</b> 2x · SL 2.5% · TP 6.0% (sin techo +3%) · Escudo amplio desde +5.0% ROE.",
+      },
+    };
+
+    let currentTradeMode = "5m";
+
     const updateRrPreview = () => {
       const box = document.getElementById("scalp-rr-preview");
       if (!box) return;
+      const modeCfg = TRADE_MODES[currentTradeMode] || TRADE_MODES["5m"];
       const margin = parseFloat(document.getElementById("scalp-margin")?.value || "2.5") || 2.5;
-      const lev = parseInt(document.getElementById("scalp-lev")?.value || "5", 10) || 5;
-      const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.5") || 0.5;
+      const lev = parseInt(document.getElementById("scalp-lev")?.value || modeCfg.lev, 10) || 5;
+      const slPct = parseFloat(document.getElementById("scalp-sl")?.value || modeCfg.sl) || 0.5;
       const minTpRr2 = Number((slPct * 2 + 0.3).toFixed(2));
       const rawTp = parseFloat(document.getElementById("scalp-tp")?.value || String(minTpRr2)) || minTpRr2;
       const tpPct = Math.max(minTpRr2, rawTp);
       const feeRoe = 0.1 * lev; // 0.05% + 0.05% ida+vuelta
       const slRoe = slPct * lev + feeRoe;
-      const tpRoe = Math.max(0, tpPct * lev - feeRoe);
+      const tpRoe = modeCfg.autoClose3 ? 3.0 : Math.max(0, tpPct * lev - feeRoe);
       const slUsd = (margin * slRoe) / 100;
       const tpUsd = (margin * tpRoe) / 100;
+      const tpLabel = modeCfg.autoClose3
+        ? `+3.0% Auto-Cierre (+$${tpUsd.toFixed(3)})`
+        : `+${tpRoe.toFixed(1)}% (+$${tpUsd.toFixed(3)})`;
       box.innerHTML =
         `<span>🛡️ Riesgo: <b style="color:#f87171;">-${slRoe.toFixed(1)}% (-$${slUsd.toFixed(3)})</b></span>` +
-        `<span>🎯 Meta: <b style="color:#34d399;">+${tpRoe.toFixed(1)}% (+$${tpUsd.toFixed(3)})</b></span>`;
+        `<span>🎯 Meta: <b style="color:#34d399;">${tpLabel}</b></span>`;
     };
+
     const PREF_KEY = "fut_manual_defaults_v1";
     const fieldIds = ["scalp-margin", "scalp-lev", "scalp-sl", "scalp-tp"];
-    // Restaurar valores guardados o predefinidos (2.5 USDT | 5x | SL 0.5% | TP 1.3%)
-    try {
-      const saved = JSON.parse(localStorage.getItem(PREF_KEY) || "{}");
-      const defaults = { "scalp-margin": "2.5", "scalp-lev": "5", "scalp-sl": "0.5", "scalp-tp": "1.3" };
-      fieldIds.forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) el.value = saved[id] || defaults[id];
-      });
-    } catch {}
     const savePrefs = () => {
       try {
-        const obj = {};
+        const obj = { tradeMode: currentTradeMode };
         fieldIds.forEach((id) => {
           const el = document.getElementById(id);
           if (el) obj[id] = el.value;
@@ -5203,6 +5242,73 @@
         localStorage.setItem(PREF_KEY, JSON.stringify(obj));
       } catch {}
     };
+
+    const applyTradeModeUI = (modeKey, { applyPresetValues = true, syncChart = true } = {}) => {
+      const key = TRADE_MODES[modeKey] ? modeKey : "5m";
+      currentTradeMode = key;
+      const cfg = TRADE_MODES[key];
+
+      document.querySelectorAll("#scalp-mode-selector .scalp-mode-btn").forEach((b) => {
+        const isOn = b.dataset.mode === key;
+        b.classList.toggle("active", isOn);
+        b.style.background = isOn ? "linear-gradient(135deg,#0284c7,#0369a1)" : "#0f172a";
+        b.style.color = isOn ? "#fff" : "#cbd5e1";
+        b.style.borderColor = isOn ? "#38bdf8" : "rgba(148,163,184,0.28)";
+      });
+
+      const badge = document.getElementById("scalp-mode-badge");
+      if (badge) badge.textContent = `${cfg.label} · RR 1:2`;
+      const desc = document.getElementById("scalp-mode-desc");
+      if (desc) desc.innerHTML = cfg.desc;
+
+      if (applyPresetValues) {
+        const levEl = document.getElementById("scalp-lev");
+        const slEl = document.getElementById("scalp-sl");
+        const tpEl = document.getElementById("scalp-tp");
+        if (levEl) levEl.value = cfg.lev;
+        if (slEl) slEl.value = cfg.sl;
+        if (tpEl) tpEl.value = cfg.tp;
+      }
+
+      if (syncChart) {
+        const tfBtn = document.querySelector(`.scalp-tf-btn[data-tf="${cfg.tf}"]`);
+        if (tfBtn && !tfBtn.classList.contains("active")) {
+          tfBtn.click();
+        }
+      }
+
+      savePrefs();
+      updateRrPreview();
+    };
+
+    const modeSelector = document.getElementById("scalp-mode-selector");
+    if (modeSelector) {
+      modeSelector.addEventListener("click", (e) => {
+        const btn = e.target.closest(".scalp-mode-btn");
+        if (!btn || !btn.dataset.mode) return;
+        applyTradeModeUI(btn.dataset.mode, { applyPresetValues: true, syncChart: true });
+        if (typeof showToast === "function") {
+          const cfg = TRADE_MODES[btn.dataset.mode];
+          if (cfg) showToast(`🎛️ ${cfg.label} activado (${cfg.lev}x · SL ${cfg.sl}% · TP ${cfg.tp}%)`);
+        }
+      });
+    }
+
+    // Restaurar modo y valores guardados (o 5m por defecto)
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREF_KEY) || "{}");
+      const savedMode = saved.tradeMode && TRADE_MODES[saved.tradeMode] ? saved.tradeMode : "5m";
+      const modeDef = TRADE_MODES[savedMode];
+      const defaults = { "scalp-margin": "2.5", "scalp-lev": modeDef.lev, "scalp-sl": modeDef.sl, "scalp-tp": modeDef.tp };
+      fieldIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = saved[id] || defaults[id];
+      });
+      applyTradeModeUI(savedMode, { applyPresetValues: false, syncChart: true });
+    } catch {
+      applyTradeModeUI("5m", { applyPresetValues: false, syncChart: false });
+    }
+
     fieldIds.forEach((id) => {
       const el = document.getElementById(id);
       if (el) {

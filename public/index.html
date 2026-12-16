@@ -4507,9 +4507,11 @@
             </select>
             <span id="scalp-live-price" style="font-size:16px; font-weight:900; color:#38bdf8; background:rgba(56,189,248,0.12); padding:7px 12px; border-radius:10px; letter-spacing:-0.01em;">$—</span>
             <div style="display:inline-flex; background:#161d2b; border:1px solid rgba(255,255,255,0.1); border-radius:9px; padding:2px;">
-              <button type="button" class="scalp-tf-btn" data-tf="1m" style="background:transparent; color:#94a3b8; border:none; padding:6px 11px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">1m</button>
-              <button type="button" class="scalp-tf-btn active" data-tf="5m" style="background:#0284c7; color:#fff; border:none; padding:6px 11px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">5m</button>
-              <button type="button" class="scalp-tf-btn" data-tf="15m" style="background:transparent; color:#94a3b8; border:none; padding:6px 11px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">15m</button>
+              <button type="button" class="scalp-tf-btn" data-tf="1m" style="background:transparent; color:#94a3b8; border:none; padding:6px 9px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">1m</button>
+              <button type="button" class="scalp-tf-btn active" data-tf="5m" style="background:#0284c7; color:#fff; border:none; padding:6px 9px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">5m</button>
+              <button type="button" class="scalp-tf-btn" data-tf="15m" style="background:transparent; color:#94a3b8; border:none; padding:6px 9px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">15m</button>
+              <button type="button" class="scalp-tf-btn" data-tf="1h" style="background:transparent; color:#94a3b8; border:none; padding:6px 9px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">1H</button>
+              <button type="button" class="scalp-tf-btn" data-tf="4h" style="background:transparent; color:#94a3b8; border:none; padding:6px 9px; font-size:11.5px; font-weight:700; cursor:pointer; border-radius:7px;">4H</button>
             </div>
           </div>
 
@@ -4563,7 +4565,29 @@
             <div>
               <div style="font-size:12px; font-weight:800; color:#f1f5f9; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
                 <span>⚡ Nueva Orden Manual</span>
-                <span style="font-size:10px; color:#34d399; background:rgba(16,185,129,0.12); padding:2px 7px; border-radius:999px;">RR 1:2 Activo</span>
+                <span id="scalp-mode-badge" style="font-size:10px; color:#34d399; background:rgba(16,185,129,0.12); padding:2px 7px; border-radius:999px;">⚡ Scalping 5m · RR 1:2</span>
+              </div>
+
+              <!-- 🎛️ SELECTOR DE MODO DE OPERACIÓN (AJUSTA AUTOMÁTICAMENTE PARÁMETROS, GRÁFICO Y ESCUDO) -->
+              <div style="margin-bottom:9px;">
+                <div style="font-size:10.5px; color:#94a3b8; margin-bottom:5px; font-weight:700;">🎛️ Modo de Operación (ajusta SL, TP, Lev y Escudo):</div>
+                <div id="scalp-mode-selector" style="display:grid; grid-template-columns:repeat(4, 1fr); gap:6px;">
+                  <button type="button" class="scalp-mode-btn active" data-mode="5m" style="background:linear-gradient(135deg,#0284c7,#0369a1); color:#fff; border:1px solid #38bdf8; border-radius:8px; padding:7px 4px; font-size:11px; font-weight:800; cursor:pointer; line-height:1.2; text-align:center;">
+                    ⚡ 5m<br><span style="font-size:9.5px; font-weight:600; opacity:0.85;">Scalping</span>
+                  </button>
+                  <button type="button" class="scalp-mode-btn" data-mode="15m" style="background:#0f172a; color:#cbd5e1; border:1px solid rgba(148,163,184,0.28); border-radius:8px; padding:7px 4px; font-size:11px; font-weight:800; cursor:pointer; line-height:1.2; text-align:center;">
+                    ⏱️ 15m<br><span style="font-size:9.5px; font-weight:600; opacity:0.8;">Intradía</span>
+                  </button>
+                  <button type="button" class="scalp-mode-btn" data-mode="1h" style="background:#0f172a; color:#cbd5e1; border:1px solid rgba(148,163,184,0.28); border-radius:8px; padding:7px 4px; font-size:11px; font-weight:800; cursor:pointer; line-height:1.2; text-align:center;">
+                    🌊 1H<br><span style="font-size:9.5px; font-weight:600; opacity:0.8;">Swing</span>
+                  </button>
+                  <button type="button" class="scalp-mode-btn" data-mode="4h" style="background:#0f172a; color:#cbd5e1; border:1px solid rgba(148,163,184,0.28); border-radius:8px; padding:7px 4px; font-size:11px; font-weight:800; cursor:pointer; line-height:1.2; text-align:center;">
+                    🏔️ 4H<br><span style="font-size:9.5px; font-weight:600; opacity:0.8;">Tendencia</span>
+                  </button>
+                </div>
+                <div id="scalp-mode-desc" style="margin-top:5px; font-size:10.5px; color:#93c5fd; line-height:1.35; background:rgba(2,132,199,0.1); border:1px solid rgba(56,189,248,0.22); border-radius:7px; padding:5px 8px;">
+                  ⚡ <b>Scalping 5m:</b> 5x · SL 0.5% · Auto-cierre rápido al +3.0% ROE · Escudo desde +1.2% ROE.
+                </div>
               </div>
 
               <div class="fut-rr-pill" id="scalp-rr-preview">
@@ -4584,9 +4608,10 @@
                 <div>
                   <label style="font-size:10.5px; color:#94a3b8; display:block; margin-bottom:3px;">Apalancamiento</label>
                   <select id="scalp-lev" style="width:100%; background:#090d16; border:1px solid rgba(167,139,250,0.45); color:#c4b5fd; font-weight:800; padding:8px; border-radius:8px; font-size:13px;">
-                    <option value="2">2x (Suave)</option>
-                    <option value="3">3x (Seguro)</option>
-                    <option value="5" selected>5x (Recomendado)</option>
+                    <option value="2">2x (Suave · 4H)</option>
+                    <option value="3">3x (Seguro · 1H)</option>
+                    <option value="4">4x (Ágil · 15m)</option>
+                    <option value="5" selected>5x (Rápido · 5m)</option>
                     <option value="10">10x (Alto riesgo)</option>
                   </select>
                 </div>
