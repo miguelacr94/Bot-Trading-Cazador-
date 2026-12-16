@@ -2360,23 +2360,21 @@ export class TrailingMasterBot {
                 return;
             this.lastPauseSuggestionTime = now;
             const suggestedAmount = Math.min(35, Math.max(20, Math.floor(botSpendableUsdt * 0.50)));
-            const opp = {
-                id: `pause_${best.sym}_${now}`,
-                symbol: best.sym,
-                strategy: "trailing_rebound",
-                strategyName: "Compra Anticipada Sugerida",
-                reason: `⏳ Límite activo: ${limitReason}. ¿Quieres adelantarte ahora? | Rango 24h: ${(best.fib24h * 100).toFixed(0)}% | RSI 15m: ${best.rsi15.toFixed(1)} | CVD Compras: ${best.cvd10.toFixed(0)}% | Brecha al techo: +${best.upsideGapPct.toFixed(2)}% (BTC CVD ${btcCvd.toFixed(0)}%). Lote 50/50.`,
-                amount: suggestedAmount,
-                curPrice: best.curPrice,
-                createdAt: now,
-                expiresAt: now + 10 * 60 * 1000, // 10 min para aprobar manualmente
-                manualOnly: true
-            };
-            this.pendingOpportunity = opp;
-            this.savePendingOpportunity();
-            // 🛡️ Asegurar automáticamente en Seguro Doble para rastrear caída real aunque el usuario no apruebe de inmediato
-            await this.registerShadowCapture(best.sym, best.curPrice, suggestedAmount, `🛡️ Seguro Virtual en Pausa (RSI ${best.rsi15.toFixed(1)} | Sugerida)`, "trailing_rebound");
-            await this.notifyOpportunity(opp);
+            const alreadySecured = Boolean(this.controls.strategySettings?.shadowCaptures?.[best.sym] &&
+                Date.now() < (this.controls.strategySettings.shadowCaptures[best.sym].expiresAt || 0));
+            // 🛡️ En horas de pausa SOLO asegura la moneda en Seguro Doble (NO pide /aprobar para comprar de una vez)
+            await this.registerShadowCapture(best.sym, best.curPrice, suggestedAmount, `🛡️ Seguro Virtual en Pausa (RSI ${best.rsi15.toFixed(1)})`, "trailing_rebound");
+            if (!alreadySecured) {
+                const capObj = this.controls.strategySettings?.shadowCaptures?.[best.sym];
+                const reqDrop = capObj?.requiredDropPct ?? 3.0;
+                await this.notifier.send(`🛡️ <b>MONEDA ASEGURADA EN SEGURO DOBLE (NO COMPRADA)</b>\n\n` +
+                    `• <b>Moneda:</b> <b>${best.sym}</b>\n` +
+                    `• <b>Precio asegurado:</b> $${fmtPrice(best.curPrice)}\n` +
+                    `• <b>Estado:</b> ⏳ ${limitReason}\n` +
+                    `• <b>Diagnóstico:</b> RSI 15m: ${best.rsi15.toFixed(1)} | CVD: ${best.cvd10.toFixed(0)}% | Brecha: +${best.upsideGapPct.toFixed(2)}%\n` +
+                    `• <b>Monto reservado:</b> $${suggestedAmount.toFixed(2)} USDT\n\n` +
+                    `🔒 <b>NO se ha comprado todavía.</b> El bot solo la aseguró para medir cuánto sigue bajando (meta -${reqDrop.toFixed(1)}%). Si decides entrar antes, usa el botón 🛒 Comprar en el panel Spot.`);
+            }
         }
         catch (e) {
             console.error("Error en scanPauseOpportunitiesForTelegram:", e.message);
