@@ -4907,6 +4907,64 @@ export class DashboardServer {
       }
 
       if (
+        parsedUrl.pathname === "/api/spot/shadow-capture" &&
+        req.method === "POST"
+      ) {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", async () => {
+          try {
+            const data = JSON.parse(body || "{}");
+            const sym = String(data.symbol || "").trim().toUpperCase();
+            if (!sym || !sym.endsWith("USDT")) {
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ success: false, error: "Símbolo inválido" }));
+              return;
+            }
+            let curPrice = this.prices[sym] || 0;
+            if (curPrice <= 0) {
+              const r = await fetch(`https://api.binance.com/api/v3/ticker/price?symbol=${sym}`);
+              const d = await r.json();
+              curPrice = parseFloat(d.price || "0");
+            }
+            if (curPrice <= 0) throw new Error("Sin precio disponible");
+            const amountUsdt = Math.max(12, parseFloat(data.amountUsdt || "32") || 32);
+            const requiredDropPct = Math.max(1.5, Math.min(6, parseFloat(data.requiredDropPct || "3") || 3));
+            const controls = await this.loadControls();
+            if (!controls.strategySettings) controls.strategySettings = {};
+            if (!controls.strategySettings.shadowCaptures || typeof controls.strategySettings.shadowCaptures !== "object") {
+              controls.strategySettings.shadowCaptures = {};
+            }
+            const now = Date.now();
+            const cap = {
+              symbol: sym,
+              capturePrice: curPrice,
+              lowestPrice: curPrice,
+              curPrice,
+              amountUsdt,
+              source: String(data.source || "🛡️ Asegurada Manualmente (Seguro Doble)"),
+              strategy: "trailing_rebound",
+              capturedAt: now,
+              expiresAt: now + 4 * 3600 * 1000,
+              requiredDropPct,
+              requiredBouncePct: 0.40,
+              range24hPct: 6.0,
+              dropReached: false,
+            };
+            controls.strategySettings.shadowCaptures[sym] = cap;
+            this.cachedShadowCaptures = controls.strategySettings.shadowCaptures;
+            await this.saveControls(controls);
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ success: true, capture: cap }));
+          } catch (e: any) {
+            res.writeHead(500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ success: false, error: e.message }));
+          }
+        });
+        return;
+      }
+
+      if (
         parsedUrl.pathname === "/api/futures/sim-manual-open" &&
         req.method === "POST"
       ) {

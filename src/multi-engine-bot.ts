@@ -2738,6 +2738,14 @@ export class TrailingMasterBot {
       };
       this.pendingOpportunity = opp;
       this.savePendingOpportunity();
+      // 🛡️ Asegurar automáticamente en Seguro Doble para rastrear caída real aunque el usuario no apruebe de inmediato
+      await this.registerShadowCapture(
+        best.sym,
+        best.curPrice,
+        suggestedAmount,
+        `🛡️ Seguro Virtual en Pausa (RSI ${best.rsi15.toFixed(1)} | Sugerida)`,
+        "trailing_rebound"
+      );
       await this.notifyOpportunity(opp);
     } catch (e: any) {
       console.error("Error en scanPauseOpportunitiesForTelegram:", e.message);
