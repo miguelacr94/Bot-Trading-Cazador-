@@ -2572,6 +2572,11 @@ export class TrailingMasterBot {
     async registerShadowCapture(symbol, capturePrice, amountUsdt, source, strategy = "trailing_rebound", meta) {
         if (this.isBuyDisabledForSymbol(symbol))
             return;
+        // 🚫 NO asegurar ni volver a comprar monedas que YA tienen posición abierta en Spot (evita mezclar/promediar bolsas viejas)
+        const alreadyHoldingSymbol = Array.from(this.activeTrailingPositions.values()).some((p) => p.symbol === symbol && p.qty > 0);
+        if (alreadyHoldingSymbol) {
+            return;
+        }
         // 🚫 Filtro Anti-Trampa Post-Venta (3 horas): no volver a capturar en el mismo techo donde acabamos de vender
         const recentSold = this.recentlySoldSymbols.get(symbol);
         if (recentSold && (Date.now() - recentSold.time) < 3 * 3600 * 1000) {
@@ -4242,14 +4247,21 @@ export class TrailingMasterBot {
                     `📊 <i>Escribe /reporte para ver el acumulado real.</i>`;
             }
             else {
-                alertMsg = `🏆 <b>¡GANANCIA COBRADA CON TRAILING TAKE PROFIT!</b> 🎉\n\n` +
+                const isLossClose = profitUsdt < 0;
+                const headerLine = isLossClose
+                    ? `🛑 <b>CIERRE DE CONTENCIÓN (STOP-LOSS SPOT)</b>`
+                    : `🏆 <b>¡GANANCIA COBRADA CON TRAILING TAKE PROFIT!</b> 🎉`;
+                const footerLine = isLossClose
+                    ? `🛡️ <i>Stop-Loss de contención ejecutado para limitar caída.</i>`
+                    : `🛡️ <i>${hitHardCap ? "Meta máxima de +3.5% alcanzada." : "Venta óptima capturada en la cima del rebote."}</i>`;
+                alertMsg = `${headerLine}\n\n` +
                     `• <b>Moneda:</b> ${pos.symbol}\n` +
                     `• <b>Precio de compra:</b> ${fmtPrice(pos.buyPrice)}\n` +
                     `• <b>Pico alcanzado:</b> ${fmtPrice(pos.highestPrice)}\n` +
                     `• <b>Precio de venta:</b> ${fmtPrice(avgSell)}\n` +
                     `• <b>Comisiones:</b> ${sellFee.toFixed(4)} USDT\n` +
-                    `• 💵 <b>Ganancia líquida:</b> ${profitUsdt >= 0 ? "🟢" : "🔴"} <b>${sign}${profitUsdt.toFixed(3)} USDT</b> (<b>${sign}${netPct.toFixed(2)}% NETO</b>) ≈ ${sign}${Math.round(profitUsdt * COP_PER_USDT).toLocaleString("es-CO")} COP\n\n` +
-                    `🛡️ <i>${hitHardCap ? "Meta máxima de +3.5% alcanzada." : "Venta óptima capturada en la cima del rebote."}</i>\n` +
+                    `• 💵 <b>Resultado líquido:</b> ${profitUsdt >= 0 ? "🟢" : "🔴"} <b>${sign}${profitUsdt.toFixed(3)} USDT</b> (<b>${sign}${netPct.toFixed(2)}% NETO</b>) ≈ ${sign}${Math.round(profitUsdt * COP_PER_USDT).toLocaleString("es-CO")} COP\n\n` +
+                    `${footerLine}\n` +
                     `📊 <i>Escribe /reporte para ver el acumulado real.</i>`;
             }
             await this.notifier.send(alertMsg);
@@ -4358,7 +4370,14 @@ export class TrailingMasterBot {
                 this.controls.strategySettings = {};
             if (!this.controls.strategySettings.symbolContainmentSL)
                 this.controls.strategySettings.symbolContainmentSL = {};
-            this.controls.strategySettings.symbolContainmentSL[symbol] = defaultContainmentSL;
+            // 🛡️ CRÍTICO: SOLO activar Stop-Loss de contención para posiciones 100% NUEVAS (!prevPos).
+            // Si ya existía una posición previa sin SL, JAMÁS contaminarla con symbolContainmentSL.
+            if (!prevPos) {
+                this.controls.strategySettings.symbolContainmentSL[symbol] = defaultContainmentSL;
+            }
+            else if (prevPos.containmentStopLossPct === undefined) {
+                delete this.controls.strategySettings.symbolContainmentSL[symbol];
+            }
             if (meta?.customMinGainPct && meta.customMinGainPct > 0 && strategy !== "panic_bounce_sniper") {
                 if (!this.controls.strategySettings.symbolMinGains)
                     this.controls.strategySettings.symbolMinGains = {};
