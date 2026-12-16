@@ -2271,10 +2271,11 @@ export class DashboardServer {
                     continue;
                 }
                 // 3. Cierre automático INMEDIATO en operaciones MANUALES modo 5m al alcanzar >= +3.0% ROE
-                //    (En modos 15m / 1H / 4H o TP >= 1.6% NO corta en +3%: deja correr hasta el TP grande con escudo holgado)
-                const allowAutoClose3 = pos.autoClose3Pct !== undefined
-                    ? !!pos.autoClose3Pct
-                    : (pos.trailingTriggerPct || 1.3) < 1.6;
+                //    (Desactivado si el usuario apagó el Escudo/Auto-TP o usa modo 15m/1H/4H)
+                const allowAutoClose3 = !pos.disableProfitShield &&
+                    (pos.autoClose3Pct !== undefined
+                        ? !!pos.autoClose3Pct
+                        : (pos.trailingTriggerPct || 1.3) < 1.6);
                 if (isManualPos && allowAutoClose3 && roePct >= 3.0) {
                     const closedTrade = {
                         id: pos.id,
@@ -2307,7 +2308,7 @@ export class DashboardServer {
                 const shieldTrigger = typeof pos.shieldTriggerRoe === "number" ? pos.shieldTriggerRoe : 1.2;
                 const shieldTrail = typeof pos.shieldTrailRoe === "number" ? pos.shieldTrailRoe : 0.9;
                 const shieldMin = typeof pos.shieldMinRoe === "number" ? pos.shieldMinRoe : 0.3;
-                if (isManualPos && roePct >= shieldTrigger) {
+                if (isManualPos && !pos.disableProfitShield && roePct >= shieldTrigger) {
                     const lev = pos.leverage || 5;
                     const lockedRoe = Math.max(shieldMin, roePct - shieldTrail);
                     const lockPriceMove = (lockedRoe / lev + 0.1) / 100; // +0.10% cubre comisiones ida+vuelta
@@ -4343,6 +4344,7 @@ export class DashboardServer {
                             "4h": { label: "Tendencia 4H", autoClose3Pct: false, trigger: 5.0, trail: 3.0, min: 0.8 },
                         };
                         const mCfg = modeRules[tradeMode];
+                        const disableProfitShield = Boolean(data.disableProfitShield);
                         const pos = {
                             id: `sim_manual_${sym}_${Date.now()}`,
                             symbol: sym,
@@ -4364,11 +4366,12 @@ export class DashboardServer {
                             openTime: Date.now(),
                             status: "OPEN",
                             tradeMode,
-                            autoClose3Pct: mCfg.autoClose3Pct,
-                            shieldTriggerRoe: mCfg.trigger,
+                            disableProfitShield,
+                            autoClose3Pct: disableProfitShield ? false : mCfg.autoClose3Pct,
+                            shieldTriggerRoe: disableProfitShield ? 0 : mCfg.trigger,
                             shieldTrailRoe: mCfg.trail,
                             shieldMinRoe: mCfg.min,
-                            rationale: `${mCfg.label} Manual (${leverage}x | SL -${slPct}% | TP +${tpPct}%)`,
+                            rationale: `${mCfg.label} Manual (${leverage}x | SL -${slPct}% | TP +${tpPct}%${disableProfitShield ? " | Sin Escudo" : ""})`,
                         };
                         let openErr = null;
                         await this.withSimLock(() => {

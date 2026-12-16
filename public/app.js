@@ -4988,11 +4988,13 @@
       const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "1.3");
       const activeModeBtn = document.querySelector("#scalp-mode-selector .scalp-mode-btn.active");
       const tradeMode = activeModeBtn ? activeModeBtn.dataset.mode : "5m";
+      const shieldToggle = document.getElementById("scalp-shield-toggle");
+      const disableProfitShield = shieldToggle ? !shieldToggle.checked : false;
       try {
         const res = await fetch("/api/futures/sim-manual-open", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ symbol, side, marginUsdt, leverage, slPct, tpPct, tradeMode })
+          body: JSON.stringify({ symbol, side, marginUsdt, leverage, slPct, tpPct, tradeMode, disableProfitShield })
         });
         const d = await res.json();
         if (res.ok && d.success) {
@@ -5207,10 +5209,25 @@
 
     let currentTradeMode = "5m";
 
+    const updateShieldStatusUI = () => {
+      const toggle = document.getElementById("scalp-shield-toggle");
+      const stEl = document.getElementById("scalp-shield-status");
+      if (!toggle || !stEl) return;
+      if (toggle.checked) {
+        stEl.textContent = "ON: asegura ganancia temprano y sube el SL";
+        stEl.style.color = "#34d399";
+      } else {
+        stEl.textContent = "OFF: sin cierre temprano — corre libre hasta tu TP o SL";
+        stEl.style.color = "#fbbf24";
+      }
+    };
+
     const updateRrPreview = () => {
       const box = document.getElementById("scalp-rr-preview");
       if (!box) return;
       const modeCfg = TRADE_MODES[currentTradeMode] || TRADE_MODES["5m"];
+      const shieldToggle = document.getElementById("scalp-shield-toggle");
+      const shieldOn = shieldToggle ? shieldToggle.checked : true;
       const margin = parseFloat(document.getElementById("scalp-margin")?.value || "2.5") || 2.5;
       const lev = parseInt(document.getElementById("scalp-lev")?.value || modeCfg.lev, 10) || 5;
       const slPct = parseFloat(document.getElementById("scalp-sl")?.value || modeCfg.sl) || 0.5;
@@ -5219,10 +5236,11 @@
       const tpPct = Math.max(minTpRr2, rawTp);
       const feeRoe = 0.1 * lev; // 0.05% + 0.05% ida+vuelta
       const slRoe = slPct * lev + feeRoe;
-      const tpRoe = modeCfg.autoClose3 ? 3.0 : Math.max(0, tpPct * lev - feeRoe);
+      const useAuto3 = shieldOn && modeCfg.autoClose3;
+      const tpRoe = useAuto3 ? 3.0 : Math.max(0, tpPct * lev - feeRoe);
       const slUsd = (margin * slRoe) / 100;
       const tpUsd = (margin * tpRoe) / 100;
-      const tpLabel = modeCfg.autoClose3
+      const tpLabel = useAuto3
         ? `+3.0% Auto-Cierre (+$${tpUsd.toFixed(3)})`
         : `+${tpRoe.toFixed(1)}% (+$${tpUsd.toFixed(3)})`;
       box.innerHTML =
@@ -5234,7 +5252,11 @@
     const fieldIds = ["scalp-margin", "scalp-lev", "scalp-sl", "scalp-tp"];
     const savePrefs = () => {
       try {
-        const obj = { tradeMode: currentTradeMode };
+        const shieldToggle = document.getElementById("scalp-shield-toggle");
+        const obj = {
+          tradeMode: currentTradeMode,
+          shieldEnabled: shieldToggle ? shieldToggle.checked : true,
+        };
         fieldIds.forEach((id) => {
           const el = document.getElementById(id);
           if (el) obj[id] = el.value;
@@ -5304,9 +5326,24 @@
         const el = document.getElementById(id);
         if (el) el.value = saved[id] || defaults[id];
       });
+      const shieldToggle = document.getElementById("scalp-shield-toggle");
+      if (shieldToggle && typeof saved.shieldEnabled === "boolean") {
+        shieldToggle.checked = saved.shieldEnabled;
+      }
+      updateShieldStatusUI();
       applyTradeModeUI(savedMode, { applyPresetValues: false, syncChart: true });
     } catch {
+      updateShieldStatusUI();
       applyTradeModeUI("5m", { applyPresetValues: false, syncChart: false });
+    }
+
+    const shieldToggleEl = document.getElementById("scalp-shield-toggle");
+    if (shieldToggleEl) {
+      shieldToggleEl.addEventListener("change", () => {
+        updateShieldStatusUI();
+        savePrefs();
+        updateRrPreview();
+      });
     }
 
     fieldIds.forEach((id) => {
