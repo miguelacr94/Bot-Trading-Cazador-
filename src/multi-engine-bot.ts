@@ -3922,6 +3922,20 @@ export class TrailingMasterBot {
       } else {
         merged.set(key, dbItem);
       }
+      // 🩺 Auto-reparación de buyPrice corrupto: si investedUsdt/qty difiere > 2% del buyPrice guardado
+      // (ej. por arrastre histórico de una venta vieja como $62,103 en BTC), restaurar el costo real exacto.
+      const finalPos = merged.get(key);
+      if (finalPos && finalPos.qty > 0 && finalPos.investedUsdt > 0) {
+        const realUnitCost = Number((finalPos.investedUsdt / finalPos.qty).toFixed(8));
+        if (realUnitCost > 0 && Math.abs(finalPos.buyPrice - realUnitCost) / realUnitCost > 0.02) {
+          console.log(`🩺 [AUTO-REPARACIÓN COSTO REAL: ${key}] buyPrice corrupto $${finalPos.buyPrice} → costo real $${realUnitCost} (invested $${finalPos.investedUsdt} / qty ${finalPos.qty})`);
+          finalPos.buyPrice = realUnitCost;
+          if (finalPos.highestPrice > realUnitCost * 1.15 || finalPos.highestPrice < realUnitCost) {
+            finalPos.highestPrice = realUnitCost;
+          }
+          finalPos.activated = false;
+        }
+      }
     }
     return merged;
   }
