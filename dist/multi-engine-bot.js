@@ -2765,6 +2765,25 @@ export class TrailingMasterBot {
                     changed = true;
                     console.log(`📸✅ [DESCUENTO DE CAPTURA ALCANZADO: ${sym}] Cayó ${maxDropFromCapturePct.toFixed(2)}% (req -${cap.requiredDropPct}%). Esperando Seguro Doble (rebote +${cap.requiredBouncePct}% + 2 velas 5m verdes + CVD >= 56%)...`);
                 }
+                // 🧠 INTELIGENCIA DE REBOTE PRE-META (Seguro Doble Flexible):
+                // Si la moneda alcanzó al menos el 70% de la caída meta (ej. -2.1% a -2.9% cuando la meta es -3.0%)
+                // y empieza un rebote positivo real desde ese piso (2 velas 5m verdes + CVD >= 58% + BTC >= 52% + rebote fuerte),
+                // desbloquea la compra para no dejar escapar el giro por unas décimas.
+                const nearDropThreshold = Number((cap.requiredDropPct * 0.70).toFixed(2));
+                let smartEarlyBounce = false;
+                if (!cap.dropReached && maxDropFromCapturePct <= -nearDropThreshold && curPrice < cap.capturePrice && !is5yDumpTrapHour) {
+                    const preBouncePct = cap.lowestPrice > 0 ? ((curPrice - cap.lowestPrice) / cap.lowestPrice) * 100 : 0;
+                    const twoGreenPre = curPrice > openLast && closePrev > openPrev;
+                    const totVolPre = parseFloat(last[7] || "0") + parseFloat(prev[7] || "0");
+                    const buyVolPre = parseFloat(last[10] || "0") + parseFloat(prev[10] || "0");
+                    const cvdPre = totVolPre > 0 ? (buyVolPre / totVolPre) * 100 : 50;
+                    if (preBouncePct >= cap.requiredBouncePct + 0.15 && twoGreenPre && cvdPre >= 58 && btcCvd >= 52) {
+                        cap.dropReached = true;
+                        smartEarlyBounce = true;
+                        changed = true;
+                        console.log(`🧠📸 [REBOTE INTELIGENTE PRE-META: ${sym}] Cayó ${maxDropFromCapturePct.toFixed(2)}% (>= 70% de -${cap.requiredDropPct}%) y giró +${preBouncePct.toFixed(2)}% con CVD ${cvdPre.toFixed(0)}%. Desbloqueando compra!`);
+                    }
+                }
                 if (cap.dropReached && botSpendableUsdt >= this.minUsdtToTrade) {
                     if (is5yDumpTrapHour) {
                         continue; // Mantiene la captura asegurada mientras termina la descarga de apertura NY / Asia
@@ -2782,8 +2801,11 @@ export class TrailingMasterBot {
                         if (amountToBuy < this.minUsdtToTrade)
                             continue;
                         const savingsPct = Math.abs(changeFromCapturePct);
+                        const triggerLabel = smartEarlyBounce
+                            ? `🧠 Seguro Doble Rebote Inteligente (${changeFromCapturePct.toFixed(1)}% descuento)`
+                            : `🛡️ Seguro Doble Post-Captura (${changeFromCapturePct.toFixed(1)}% descuento)`;
                         console.log(`🛡️🛡️🚀 [SEGURO DOBLE CONFIRMADO: ${sym}] Comprando $${amountToBuy.toFixed(2)} USDT a $${fmtPrice(curPrice)} (${changeFromCapturePct.toFixed(2)}% mejor que captura $${fmtPrice(cap.capturePrice)} | Rebote +${bounceFromLowPct.toFixed(2)}% | CVD ${cvd.toFixed(0)}%)`);
-                        const ok = await this.executeSmartBuy(sym, amountToBuy, `🛡️ Seguro Doble Post-Captura (${changeFromCapturePct.toFixed(1)}% descuento)`, cap.strategy || "trailing_rebound", cap.meta);
+                        const ok = await this.executeSmartBuy(sym, amountToBuy, triggerLabel, cap.strategy || "trailing_rebound", cap.meta);
                         if (ok) {
                             delete captures[sym];
                             this.saveStrategyControls();
@@ -3515,19 +3537,23 @@ export class TrailingMasterBot {
                 // En Spot nunca hay liquidación de margen. Los tokens son propios.
                 // NUNCA vender en rojo; esperar el rebote al alza (+0.80% mínimo) o promediar con Smart DCA.
                 // (Stop-Loss eliminado al 100% de la lógica Spot para evitar whipsaws)
-                // 0. MODO CONTENCIÓN CON MEMORIA DE RECUPERACIÓN (SOLO PARA POSICIONES NUEVAS QUE TENGAN containmentStopLossPct ACTIVADO):
-                // Las posiciones antiguas sin containmentStopLossPct mantienen el Blindaje Spot 100% intacto (cero ventas en pérdida).
+                // 0. MODO HÍBRIDO SPOT PROFESIONAL:
+                // - Las 4 Grandes (BTC, ETH, BNB, SOL): CERO Stop-Loss automático (nunca venden en rojo; esperan rebote).
+                // - Altcoins / Memes nuevas con containmentStopLossPct (-2.8%): confirmado en CIERRE DE VELA 1H (evita mechas 15m).
+                const isMajorNoSl = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"].includes(actualSymbol);
                 const cloudContainmentSL = this.controls.strategySettings?.symbolContainmentSL?.[actualSymbol];
-                const activeContainmentSL = pos.containmentStopLossPct || (typeof cloudContainmentSL === "number" && cloudContainmentSL > 0 ? cloudContainmentSL : 0);
+                const activeContainmentSL = isMajorNoSl
+                    ? 0
+                    : (pos.containmentStopLossPct || (typeof cloudContainmentSL === "number" && cloudContainmentSL > 0 ? cloudContainmentSL : 0));
                 if (activeContainmentSL > 0 && gainPct <= -activeContainmentSL) {
                     try {
-                        // Filtro Anti-Mechas: confirmar que el cierre de la última vela 15m también rompió el umbral de contención
-                        const k15Sl = await this.client.klines(actualSymbol, "15m", { limit: 2 });
-                        const lastClosed15 = k15Sl.data[k15Sl.data.length - 2] || k15Sl.data[k15Sl.data.length - 1];
-                        const close15m = parseFloat(lastClosed15[4]);
+                        // Filtro Anti-Mechas 1H: confirmar que el cierre de la última vela 1H también rompió el umbral de contención
+                        const k1hSl = await this.client.klines(actualSymbol, "1h", { limit: 2 });
+                        const lastClosed1h = k1hSl.data[k1hSl.data.length - 2] || k1hSl.data[k1hSl.data.length - 1];
+                        const close1h = parseFloat(lastClosed1h[4]);
                         const slTriggerPrice = pos.buyPrice * (1 - activeContainmentSL / 100);
-                        if (close15m <= slTriggerPrice) {
-                            console.log(`🛡️ [CONTENCIÓN STOP-LOSS CONFIRMADO: ${symbol}] Cierre 15m $${fmtPrice(close15m)} <= $${fmtPrice(slTriggerPrice)} (${gainPct.toFixed(2)}%). Protegiendo capital y guardando Memoria de Recuperación...`);
+                        if (close1h <= slTriggerPrice) {
+                            console.log(`🛡️ [CONTENCIÓN STOP-LOSS 1H CONFIRMADO: ${symbol}] Cierre 1H $${fmtPrice(close1h)} <= $${fmtPrice(slTriggerPrice)} (${gainPct.toFixed(2)}%). Protegiendo capital y guardando Memoria de Recuperación...`);
                             const soldSl = await this.executeTrailingSell(pos, curPrice, false, false, "CONTENCION_STOP_LOSS", true, true);
                             if (soldSl) {
                                 const recoveredUsdt = Number((curPrice * pos.qty * 0.999).toFixed(2));
@@ -4340,15 +4366,19 @@ export class TrailingMasterBot {
             const isHighVol = isMaxGap || coinVol >= 3.8 || meta?.convictionTier === "ALTA_VOLATILIDAD";
             const dynamicGapAct = isMaxGap ? Math.max(1.60, Math.min(2.40, gapPct * 0.35)) : 1.25;
             const activationPct = meta?.customMinGainPct || (strategy === "micro_grid" ? 0.58 : (isMaxGap ? Number(dynamicGapAct.toFixed(2)) : (isHighVol ? 1.25 : 0.80)));
-            const isMemeCoin = this.memeWatchlist.includes(symbol) || symbol.includes("PEPE") || symbol.includes("DOGE") || symbol.includes("BONK");
-            const isMajorCoin = symbol === "BTCUSDT" || symbol === "ETHUSDT" || symbol === "BNBUSDT";
-            const defaultContainmentSL = meta?.containmentStopLossPct || (isMemeCoin ? 7.5 : (isMajorCoin ? 5.5 : 6.5));
+            // 🏛️ MODO HÍBRIDO SPOT PROFESIONAL:
+            // - 4 Grandes (BTC, ETH, BNB, SOL): SIN Stop-Loss automático (nunca venden en rojo; aguantan y cobran en verde).
+            // - Altcoins / Memes: SL corto -2.8% confirmado en cierre de vela 1H (evita quedar atrapado en -20% y se recupera en 2 ventas).
+            const isMajorNoSl = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"].includes(symbol);
+            const defaultContainmentSL = isMajorNoSl
+                ? undefined
+                : (meta?.containmentStopLossPct || 2.8);
             // Blindaje de saldo: si ya existía una posición abierta en este símbolo, acumular cantidad y costo ponderado (JAMÁS sobrescribir y perder tokens)
             const prevPos = this.activeTrailingPositions.get(symbol);
             const mergedQty = prevPos ? (prevPos.qty + qty) : qty;
             const mergedInvested = prevPos ? (prevPos.investedUsdt + spent) : spent;
             const mergedBuyPrice = mergedQty > 0 ? (mergedInvested / mergedQty) : buyPrice;
-            // Registrar posición para Trailing Take Profit (las nuevas operaciones nacen con Contención Stop-Loss activa)
+            // Registrar posición para Trailing Take Profit
             this.activeTrailingPositions.set(symbol, {
                 symbol,
                 buyPrice: mergedBuyPrice,
@@ -4363,19 +4393,21 @@ export class TrailingMasterBot {
                 convictionTier: meta?.convictionTier,
                 customMinGainPct: meta?.customMinGainPct || prevPos?.customMinGainPct || (strategy === "cazador_weekend" ? 1.50 : undefined),
                 customCallbackPct: meta?.customCallbackPct || prevPos?.customCallbackPct,
-                containmentStopLossPct: prevPos ? prevPos.containmentStopLossPct : defaultContainmentSL
+                containmentStopLossPct: isMajorNoSl ? undefined : (prevPos ? prevPos.containmentStopLossPct : defaultContainmentSL)
             });
             this.saveTrailingPositions();
             if (!this.controls.strategySettings)
                 this.controls.strategySettings = {};
             if (!this.controls.strategySettings.symbolContainmentSL)
                 this.controls.strategySettings.symbolContainmentSL = {};
-            // 🛡️ CRÍTICO: SOLO activar Stop-Loss de contención para posiciones 100% NUEVAS (!prevPos).
-            // Si ya existía una posición previa sin SL, JAMÁS contaminarla con symbolContainmentSL.
-            if (!prevPos) {
+            // 🛡️ CRÍTICO: Las 4 Grandes jamás tienen SL. En altcoins, SOLO activar SL corto (-2.8%) para posiciones 100% NUEVAS (!prevPos).
+            if (isMajorNoSl) {
+                delete this.controls.strategySettings.symbolContainmentSL[symbol];
+            }
+            else if (!prevPos && defaultContainmentSL) {
                 this.controls.strategySettings.symbolContainmentSL[symbol] = defaultContainmentSL;
             }
-            else if (prevPos.containmentStopLossPct === undefined) {
+            else if (prevPos && prevPos.containmentStopLossPct === undefined) {
                 delete this.controls.strategySettings.symbolContainmentSL[symbol];
             }
             if (meta?.customMinGainPct && meta.customMinGainPct > 0 && strategy !== "panic_bounce_sniper") {
