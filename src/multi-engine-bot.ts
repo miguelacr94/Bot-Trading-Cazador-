@@ -3947,11 +3947,20 @@ export class TrailingMasterBot {
         const dbPos = await supabaseDb.loadActivePositions();
         if (dbPos && dbPos.size > 0) {
           this.activeTrailingPositions = this.mergePositionsPreservingState(dbPos);
+          // Si alguna posición tenía buyPrice corrupto y se auto-reparó, persistir de inmediato en Supabase
+          let healedAny = false;
+          for (const [k, p] of this.activeTrailingPositions.entries()) {
+            const orig = dbPos.get(k);
+            if (orig && Math.abs((orig.buyPrice || 0) - (p.buyPrice || 0)) > 1e-6) {
+              healedAny = true;
+              supabaseDb.saveActivePosition(p).catch(() => {});
+            }
+          }
           try {
             const file = path.resolve(process.cwd(), ".trailing-positions.json");
             fs.writeFileSync(file, JSON.stringify(Array.from(this.activeTrailingPositions.entries()), null, 2));
           } catch {}
-          console.log(`☁️ [SUPABASE CLOUD] ${this.activeTrailingPositions.size} posiciones vivas sincronizadas desde Supabase DB.`);
+          console.log(`☁️ [SUPABASE CLOUD] ${this.activeTrailingPositions.size} posiciones vivas sincronizadas desde Supabase DB.${healedAny ? " (buyPrice auto-reparado en nube)" : ""}`);
           return;
         }
       }

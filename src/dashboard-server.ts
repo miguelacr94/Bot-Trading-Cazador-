@@ -1186,20 +1186,29 @@ export class DashboardServer {
     const positions = rawPositions.map(([symbolOrId, pos]) => {
       const sym = pos.symbol || symbolOrId.split("_")[0];
       const curPrice = this.prices[sym] || pos.buyPrice;
+      // 🩺 Auto-corrección visual si buyPrice quedó corrupto (> 2% diferente a investedUsdt / qty)
+      const effectiveBuyPrice =
+        pos.qty > 0 &&
+        pos.investedUsdt > 0 &&
+        Math.abs(pos.buyPrice - pos.investedUsdt / pos.qty) /
+          (pos.investedUsdt / pos.qty) >
+          0.02
+          ? Number((pos.investedUsdt / pos.qty).toFixed(8))
+          : pos.buyPrice;
       const savedMinGain =
         pos.customMinGainPct ||
         (typeof symMinGains[sym] === "number" ? symMinGains[sym] : undefined);
       const minGainPct =
         savedMinGain || (pos.strategy === "cazador_weekend" ? 1.5 : 0.8);
-      const target08 = pos.buyPrice * (1 + minGainPct / 100);
-      let gainPct = ((curPrice - pos.buyPrice) / pos.buyPrice) * 100;
+      const target08 = effectiveBuyPrice * (1 + minGainPct / 100);
+      let gainPct = ((curPrice - effectiveBuyPrice) / effectiveBuyPrice) * 100;
       const progressPct =
-        ((curPrice - pos.buyPrice) / (target08 - pos.buyPrice)) * 100;
+        ((curPrice - effectiveBuyPrice) / (target08 - effectiveBuyPrice)) * 100;
       let pnlUsdt = pos.qty * curPrice - pos.investedUsdt;
       // Eliminar micro-ruido de redondeo de Binance (ej: -0.00003769 cuando curPrice == buyPrice)
       if (
         Math.abs(gainPct) < 0.0001 ||
-        Math.abs(curPrice - pos.buyPrice) < 0.00000001
+        Math.abs(curPrice - effectiveBuyPrice) < 0.00000001
       ) {
         gainPct = 0;
         pnlUsdt = 0;
@@ -1208,6 +1217,10 @@ export class DashboardServer {
       const suggMg = this.getSuggestedMinGain(sym, pos);
       totalInvested += pos.investedUsdt;
       positionsValue += pos.qty * curPrice;
+      const safeHighest =
+        pos.highestPrice > effectiveBuyPrice * 1.15 || pos.highestPrice < effectiveBuyPrice
+          ? Math.max(effectiveBuyPrice, curPrice)
+          : pos.highestPrice;
       return {
         id: pos.lotId || (pos.id && pos.id !== sym ? pos.id : symbolOrId),
         symbol: sym,
@@ -1216,7 +1229,7 @@ export class DashboardServer {
         base: sym.replace("USDT", ""),
         qty: pos.qty,
         investedUsdt: pos.investedUsdt,
-        buyPrice: pos.buyPrice,
+        buyPrice: effectiveBuyPrice,
         curPrice,
         target08,
         targetPrice: target08,
@@ -1228,9 +1241,9 @@ export class DashboardServer {
         gainPct,
         pnlUsdt,
         pnlCop: pnlUsdt * copRate,
-        highestPrice: pos.highestPrice,
-        peakGainPct: ((pos.highestPrice - pos.buyPrice) / pos.buyPrice) * 100,
-        stopPrice: pos.highestPrice * (1 - callback / 100),
+        highestPrice: safeHighest,
+        peakGainPct: ((safeHighest - effectiveBuyPrice) / effectiveBuyPrice) * 100,
+        stopPrice: safeHighest * (1 - callback / 100),
         lockedFloorGainPct: pos.lockedFloorGainPct || null,
         callbackPct: callback,
         isCustomCallback: !!pos.customCallbackPct,
