@@ -3890,10 +3890,17 @@ export class TrailingMasterBot {
     const merged = new Map<string, ActivePosition>();
     for (const [key, dbItem] of incoming.entries()) {
       const memItem = this.activeTrailingPositions.get(key) || localMap.get(key);
-      if (memItem) {
+      // 🛡️ CRÍTICO: SOLO fusionar con respaldo local/memoria si es la MISMA operación (mismo buyTime y misma qty).
+      // Si dbItem es una compra NUEVA, JAMÁS heredar buyPrice / highestPrice / activated de una operación vieja ya cerrada!
+      const isSameTrade = Boolean(
+        memItem &&
+        Math.abs((dbItem.buyTime || 0) - (memItem.buyTime || 0)) < 60_000 &&
+        Math.abs((dbItem.qty || 0) - (memItem.qty || 0)) / Math.max(dbItem.qty || 1, 1e-9) < 0.05
+      );
+      if (memItem && isSameTrade) {
         merged.set(key, {
           ...dbItem,
-          // Jamás bajar el precio de compra ni el pico máximo alcanzado
+          // Jamás bajar el precio de compra ni el pico máximo alcanzado de la MISMA operación
           buyPrice: Math.max(dbItem.buyPrice || 0, memItem.buyPrice || 0),
           highestPrice: Math.max(dbItem.highestPrice || 0, memItem.highestPrice || 0),
           activated: dbItem.activated || memItem.activated || false,
