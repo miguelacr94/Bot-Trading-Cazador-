@@ -4538,14 +4538,38 @@
           <div id="scalp-tutor-alert-actions" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"></div>
         </div>
 
-        <!-- GRÁFICO EN VIVO + TICKET DE ORDEN BROKER -->
+        <!-- GRÁFICO PRO INTERACTIVO (ESTILO TRADINGVIEW / BINANCE) + TICKET DE ORDEN BROKER -->
         <div class="fut-terminal-grid">
-          <div style="background:#090d16; border:1px solid rgba(255,255,255,0.07); border-radius:12px; padding:10px; position:relative;">
-            <div style="display:flex; justify-content:space-between; font-size:10.5px; color:#94a3b8; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
-              <span>🕯️ Velas · <span style="color:#f59e0b;">━━ EMA20</span> · <span style="color:#38bdf8;">-- Ent</span> · <span style="color:#f87171;">-- SL</span> · <span style="color:#34d399;">-- TP</span></span>
+          <div style="background:#090d16; border:1px solid rgba(255,255,255,0.09); border-radius:12px; padding:10px; position:relative; display:flex; flex-direction:column; gap:7px;">
+            <!-- Barra de herramientas Pro: Planificador LONG/SHORT arrastrable, Regla y Zoom -->
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+              <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                <button id="scalp-tool-plan-long" type="button" style="background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.45); color:#34d399; font-size:11px; font-weight:800; padding:5px 9px; border-radius:7px; cursor:pointer;" title="Dibujar caja de posición LONG arrastrable en el gráfico (marca Entrada, TP verde y SL rojo)">📏 Plan LONG</button>
+                <button id="scalp-tool-plan-short" type="button" style="background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45); color:#f87171; font-size:11px; font-weight:800; padding:5px 9px; border-radius:7px; cursor:pointer;" title="Dibujar caja de posición SHORT arrastrable en el gráfico (marca Entrada, TP verde y SL rojo)">📏 Plan SHORT</button>
+                <button id="scalp-tool-ruler" type="button" style="background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35); color:#7dd3fc; font-size:11px; font-weight:800; padding:5px 9px; border-radius:7px; cursor:pointer;" title="Regla libre: haz clic y arrastra entre dos puntos del gráfico para medir % y velas">📐 Regla</button>
+                <button id="scalp-tool-clear" type="button" style="background:rgba(148,163,184,0.1); border:1px solid rgba(148,163,184,0.28); color:#cbd5e1; font-size:11px; font-weight:700; padding:5px 8px; border-radius:7px; cursor:pointer; display:none;" title="Quitar herramienta del gráfico">✕</button>
+              </div>
+              <div style="display:flex; align-items:center; gap:4px;">
+                <button id="scalp-zoom-in" type="button" style="background:#131b2b; border:1px solid rgba(255,255,255,0.12); color:#e2e8f0; font-size:11.5px; font-weight:800; padding:4px 8px; border-radius:6px; cursor:pointer;" title="Acercar gráfico (Zoom +)">＋</button>
+                <button id="scalp-zoom-out" type="button" style="background:#131b2b; border:1px solid rgba(255,255,255,0.12); color:#e2e8f0; font-size:11.5px; font-weight:800; padding:4px 8px; border-radius:6px; cursor:pointer;" title="Alejar gráfico (Zoom -)">－</button>
+                <button id="scalp-zoom-reset" type="button" style="background:#131b2b; border:1px solid rgba(255,255,255,0.12); color:#94a3b8; font-size:10.5px; font-weight:700; padding:4px 7px; border-radius:6px; cursor:pointer;" title="Centrar gráfico">↺</button>
+              </div>
+            </div>
+
+            <!-- Leyenda + OHLCV al pasar el cursor -->
+            <div style="display:flex; justify-content:space-between; font-size:10.5px; color:#94a3b8; flex-wrap:wrap; gap:6px; align-items:center;">
+              <span id="scalp-ohlc-hud">🕯️ Velas · <span style="color:#f59e0b;">━━ EMA20</span> · <span style="color:#a78bfa;">━━ EMA50</span> · <span style="color:#38bdf8;">-- Ent</span> · <span style="color:#f87171;">-- SL</span> · <span style="color:#34d399;">-- TP</span></span>
               <span id="scalp-chart-status">En vivo (3s)</span>
             </div>
-            <canvas id="scalp-chart-canvas" style="width:100%; height:270px; display:block;"></canvas>
+
+            <!-- Canvas interactivo (arrastrar TP/SL, medir con regla, zoom rueda, desplazar velas) -->
+            <canvas id="scalp-chart-canvas" style="width:100%; height:365px; display:block; border-radius:8px; touch-action:none; cursor:crosshair;"></canvas>
+
+            <!-- Barra flotante de Planificación Visual Activa (con botón Ejecutar Plan 1-clic) -->
+            <div id="scalp-plan-bar" style="display:none; background:rgba(15,23,42,0.95); border:1px solid rgba(56,189,248,0.38); border-radius:9px; padding:8px 10px; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+              <div id="scalp-plan-summary" style="font-size:11.5px; color:#e2e8f0; line-height:1.4;">Arrastra las líneas <b>TP (verde)</b> y <b>SL (roja)</b> directo en el gráfico…</div>
+              <button id="scalp-btn-exec-plan" type="button" style="background:linear-gradient(135deg,#10b981,#059669); color:#fff; border:none; border-radius:8px; padding:7px 12px; font-size:11.5px; font-weight:900; cursor:pointer; box-shadow:0 3px 10px rgba(16,185,129,0.28);">🚀 Ejecutar Plan</button>
+            </div>
           </div>
 
           <!-- TICKET DE ORDEN ESTILO BROKER + POSICIÓN EN VIVO -->

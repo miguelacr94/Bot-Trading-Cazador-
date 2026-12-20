@@ -3584,14 +3584,14 @@ export class DashboardServer {
                             : "5m";
                         let rawKlines = [];
                         try {
-                            const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${interval}&limit=60`);
+                            const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${interval}&limit=150`);
                             const d = await r.json();
                             if (Array.isArray(d))
                                 rawKlines = d;
                         }
                         catch { }
                         if (rawKlines.length === 0) {
-                            const r2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${interval}&limit=60`);
+                            const r2 = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${interval}&limit=150`);
                             const d2 = await r2.json();
                             if (Array.isArray(d2))
                                 rawKlines = d2;
@@ -3607,14 +3607,20 @@ export class DashboardServer {
                         }));
                         const closes = candles.map((c) => c.c);
                         const curPrice = closes.length > 0 ? closes[closes.length - 1] : 0;
-                        // Calcular EMA20 serie
+                        // Calcular EMA20 y EMA50 series
                         const kEma = 2 / 21;
+                        const kEma50 = 2 / 51;
                         const ema20Series = [];
+                        const ema50Series = [];
                         for (let i = 0; i < closes.length; i++) {
-                            if (i === 0)
+                            if (i === 0) {
                                 ema20Series.push(closes[0]);
-                            else
+                                ema50Series.push(closes[0]);
+                            }
+                            else {
                                 ema20Series.push(closes[i] * kEma + ema20Series[i - 1] * (1 - kEma));
+                                ema50Series.push(closes[i] * kEma50 + ema50Series[i - 1] * (1 - kEma50));
+                            }
                         }
                         const ema20 = ema20Series.length > 0
                             ? ema20Series[ema20Series.length - 1]
@@ -3744,6 +3750,7 @@ export class DashboardServer {
                             curPrice,
                             ema20,
                             ema20Series,
+                            ema50Series,
                             rsi14: Number(rsi14.toFixed(1)),
                             cvdPct: Number(cvdPct.toFixed(1)),
                             emaDiffPct: Number(emaDiffPct.toFixed(2)),

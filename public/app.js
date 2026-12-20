@@ -4748,74 +4748,476 @@
     }
   }
 
+  // 🎛️ Estado del Gráfico Pro Interactivo (Zoom, Pan, Crosshair, Regla y Planificador LONG/SHORT arrastrable)
+  const scalpChartState = {
+    visibleCount: 68,
+    panOffset: 0,
+    hover: null,
+    tool: null, // null | "plan_long" | "plan_short" | "ruler"
+    plan: null, // { side, symbol, entry, sl, tp, customEntry }
+    ruler: null, // { x1, y1, p1, idx1, x2, y2, p2, idx2 }
+    drag: null, // { kind: "tp"|"sl"|"entry"|"pan"|"ruler", startX, startPan }
+    layout: null,
+    listenersBound: false,
+  };
+  window._scalpChartState = scalpChartState;
+
+  function fmtChartPrice(p) {
+    if (!Number.isFinite(p)) return "0";
+    if (p < 0.01) return p.toFixed(6);
+    if (p < 1) return p.toFixed(4);
+    if (p < 100) return p.toFixed(3);
+    return p.toFixed(2);
+  }
+
+  function updateScalpPlanBar() {
+    const bar = document.getElementById("scalp-plan-bar");
+    const sumEl = document.getElementById("scalp-plan-summary");
+    const execBtn = document.getElementById("scalp-btn-exec-plan");
+    const clearBtn = document.getElementById("scalp-tool-clear");
+    const bLong = document.getElementById("scalp-tool-plan-long");
+    const bShort = document.getElementById("scalp-tool-plan-short");
+    const bRuler = document.getElementById("scalp-tool-ruler");
+
+    if (bLong) {
+      bLong.style.background = scalpChartState.tool === "plan_long" ? "linear-gradient(135deg,#10b981,#059669)" : "rgba(16,185,129,0.14)";
+      bLong.style.color = scalpChartState.tool === "plan_long" ? "#fff" : "#34d399";
+    }
+    if (bShort) {
+      bShort.style.background = scalpChartState.tool === "plan_short" ? "linear-gradient(135deg,#ef4444,#dc2626)" : "rgba(239,68,68,0.14)";
+      bShort.style.color = scalpChartState.tool === "plan_short" ? "#fff" : "#f87171";
+    }
+    if (bRuler) {
+      bRuler.style.background = scalpChartState.tool === "ruler" ? "linear-gradient(135deg,#0284c7,#0369a1)" : "rgba(56,189,248,0.12)";
+      bRuler.style.color = scalpChartState.tool === "ruler" ? "#fff" : "#7dd3fc";
+    }
+    if (clearBtn) {
+      clearBtn.style.display = (scalpChartState.plan || scalpChartState.ruler || scalpChartState.tool) ? "inline-block" : "none";
+    }
+    if (!bar || !sumEl) return;
+
+    const plan = scalpChartState.plan;
+    if (!plan) {
+      if (scalpChartState.tool === "ruler") {
+        bar.style.display = "flex";
+        sumEl.innerHTML = "📐 <b>Regla activa:</b> haz clic y arrastra entre dos puntos del gráfico para medir % y velas.";
+        if (execBtn) execBtn.style.display = "none";
+      } else {
+        bar.style.display = "none";
+      }
+      return;
+    }
+
+    const margin = parseFloat(document.getElementById("scalp-margin")?.value || "2.5") || 2.5;
+    const lev = parseInt(document.getElementById("scalp-lev")?.value || "5", 10) || 5;
+    const slPct = Math.abs((plan.sl - plan.entry) / plan.entry) * 100;
+    const tpPct = Math.abs((plan.tp - plan.entry) / plan.entry) * 100;
+    const rr = slPct > 0 ? tpPct / slPct : 0;
+    const feeRoe = 0.1 * lev;
+    const slRoe = slPct * lev + feeRoe;
+    const tpRoe = Math.max(0, tpPct * lev - feeRoe);
+    const slUsd = (margin * slRoe) / 100;
+    const tpUsd = (margin * tpRoe) / 100;
+    const isLong = plan.side === "LONG";
+
+    bar.style.display = "flex";
+    bar.style.borderColor = isLong ? "rgba(16,185,129,0.45)" : "rgba(239,68,68,0.45)";
+    sumEl.innerHTML =
+      `<b style="color:${isLong ? "#34d399" : "#f87171"};">${isLong ? "🟢 PLAN LONG" : "🔴 PLAN SHORT"}</b> · ` +
+      `Ent: <b>$${fmtChartPrice(plan.entry)}</b> · ` +
+      `<span style="color:#f87171;">SL $${fmtChartPrice(plan.sl)} (-${slPct.toFixed(2)}% / -$${slUsd.toFixed(2)})</span> · ` +
+      `<span style="color:#34d399;">TP $${fmtChartPrice(plan.tp)} (+${tpPct.toFixed(2)}% / +$${tpUsd.toFixed(2)})</span> · ` +
+      `<b style="color:${rr >= 2 ? "#34d399" : "#fbbf24"};">RR 1:${rr.toFixed(1)}</b>`;
+    if (execBtn) {
+      execBtn.style.display = "inline-block";
+      execBtn.textContent = isLong ? "🚀 Ejecutar LONG" : "🚀 Ejecutar SHORT";
+      execBtn.style.background = isLong
+        ? "linear-gradient(135deg,#10b981,#059669)"
+        : "linear-gradient(135deg,#ef4444,#dc2626)";
+    }
+  }
+
+  function syncPlanToInputs() {
+    const plan = scalpChartState.plan;
+    if (!plan || !plan.entry) return;
+    const slPct = Math.max(0.2, Math.min(10, Math.abs((plan.sl - plan.entry) / plan.entry) * 100));
+    const tpPct = Math.max(0.5, Math.min(20, Math.abs((plan.tp - plan.entry) / plan.entry) * 100));
+    const slEl = document.getElementById("scalp-sl");
+    const tpEl = document.getElementById("scalp-tp");
+    if (slEl) slEl.value = slPct.toFixed(2);
+    if (tpEl) tpEl.value = tpPct.toFixed(2);
+    if (slEl) slEl.dispatchEvent(new Event("input", { bubbles: true }));
+    updateScalpPlanBar();
+  }
+
+  function startPlanOnChart(side) {
+    const data = lastScalpChartData;
+    if (!data || !data.curPrice) return;
+    const entry = data.curPrice;
+    const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.9") || 0.9;
+    const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "2.2") || 2.2;
+    const sl = side === "LONG" ? entry * (1 - slPct / 100) : entry * (1 + slPct / 100);
+    const tp = side === "LONG" ? entry * (1 + tpPct / 100) : entry * (1 - tpPct / 100);
+    scalpChartState.tool = side === "LONG" ? "plan_long" : "plan_short";
+    scalpChartState.ruler = null;
+    scalpChartState.plan = { side, symbol: data.symbol, entry, sl, tp, customEntry: false };
+    updateScalpPlanBar();
+    drawScalpCanvas(data);
+  }
+
+  function bindScalpChartInteractions() {
+    if (scalpChartState.listenersBound) return;
+    const canvas = document.getElementById("scalp-chart-canvas");
+    if (!canvas) return;
+    scalpChartState.listenersBound = true;
+
+    const getPos = (evt) => {
+      const rect = canvas.getBoundingClientRect();
+      return { x: evt.clientX - rect.left, y: evt.clientY - rect.top };
+    };
+    const priceFromY = (y) => {
+      const L = scalpChartState.layout;
+      if (!L) return 0;
+      const clamped = Math.max(L.padT, Math.min(L.padT + L.plotH, y));
+      return L.maxP - ((clamped - L.padT) / L.plotH) * (L.maxP - L.minP);
+    };
+    const yFromPrice = (p) => {
+      const L = scalpChartState.layout;
+      if (!L) return 0;
+      return L.padT + ((L.maxP - p) / (L.maxP - L.minP)) * L.plotH;
+    };
+    const idxFromX = (x) => {
+      const L = scalpChartState.layout;
+      if (!L) return 0;
+      const rel = Math.floor((x - L.padL) / L.step);
+      return Math.max(0, Math.min(L.sliceLen - 1, rel)) + L.startIdx;
+    };
+
+    const hitTestPlan = (y) => {
+      const plan = scalpChartState.plan;
+      if (!plan || !scalpChartState.layout) return null;
+      const tol = 14;
+      if (Math.abs(y - yFromPrice(plan.tp)) <= tol) return "tp";
+      if (Math.abs(y - yFromPrice(plan.sl)) <= tol) return "sl";
+      if (Math.abs(y - yFromPrice(plan.entry)) <= tol) return "entry";
+      return null;
+    };
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!lastScalpChartData || !scalpChartState.layout) return;
+      canvas.setPointerCapture(e.pointerId);
+      const { x, y } = getPos(e);
+
+      if (scalpChartState.tool === "ruler") {
+        const p = priceFromY(y);
+        const idx = idxFromX(x);
+        scalpChartState.ruler = { x1: x, y1: y, p1: p, idx1: idx, x2: x, y2: y, p2: p, idx2: idx };
+        scalpChartState.drag = { kind: "ruler" };
+        drawScalpCanvas(lastScalpChartData);
+        return;
+      }
+
+      const handle = hitTestPlan(y);
+      if (handle) {
+        scalpChartState.drag = { kind: handle };
+        canvas.style.cursor = "ns-resize";
+        return;
+      }
+
+      // Pan (arrastrar velas izquierda/derecha)
+      scalpChartState.drag = { kind: "pan", startX: x, startPan: scalpChartState.panOffset };
+      canvas.style.cursor = "grabbing";
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!lastScalpChartData || !scalpChartState.layout) return;
+      const { x, y } = getPos(e);
+      scalpChartState.hover = { x, y };
+
+      const drag = scalpChartState.drag;
+      if (drag) {
+        if (drag.kind === "ruler" && scalpChartState.ruler) {
+          scalpChartState.ruler.x2 = x;
+          scalpChartState.ruler.y2 = y;
+          scalpChartState.ruler.p2 = priceFromY(y);
+          scalpChartState.ruler.idx2 = idxFromX(x);
+          drawScalpCanvas(lastScalpChartData);
+          return;
+        }
+        if ((drag.kind === "tp" || drag.kind === "sl" || drag.kind === "entry") && scalpChartState.plan) {
+          const p = priceFromY(y);
+          const plan = scalpChartState.plan;
+          if (drag.kind === "tp") {
+            const minTp = plan.side === "LONG" ? plan.entry * 1.003 : plan.entry * 0.997;
+            plan.tp = plan.side === "LONG" ? Math.max(minTp, p) : Math.min(minTp, p);
+          } else if (drag.kind === "sl") {
+            const maxSl = plan.side === "LONG" ? plan.entry * 0.998 : plan.entry * 1.002;
+            plan.sl = plan.side === "LONG" ? Math.min(maxSl, p) : Math.max(maxSl, p);
+          } else if (drag.kind === "entry") {
+            const delta = p - plan.entry;
+            plan.entry = p;
+            plan.sl += delta;
+            plan.tp += delta;
+            plan.customEntry = true;
+          }
+          syncPlanToInputs();
+          drawScalpCanvas(lastScalpChartData);
+          return;
+        }
+        if (drag.kind === "pan") {
+          const step = scalpChartState.layout.step || 8;
+          const deltaBars = Math.round((x - drag.startX) / step);
+          const total = (lastScalpChartData.candles || []).length;
+          const maxPan = Math.max(0, total - scalpChartState.visibleCount);
+          scalpChartState.panOffset = Math.max(0, Math.min(maxPan, drag.startPan + deltaBars));
+          drawScalpCanvas(lastScalpChartData);
+          return;
+        }
+      } else {
+        const hit = hitTestPlan(y);
+        canvas.style.cursor = hit ? "ns-resize" : (scalpChartState.tool === "ruler" ? "crosshair" : "crosshair");
+      }
+      drawScalpCanvas(lastScalpChartData);
+    });
+
+    const endDrag = () => {
+      scalpChartState.drag = null;
+      canvas.style.cursor = "crosshair";
+    };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+    canvas.addEventListener("pointerleave", () => {
+      scalpChartState.hover = null;
+      if (!scalpChartState.drag && lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+    });
+
+    canvas.addEventListener("dblclick", () => {
+      if (scalpChartState.plan && lastScalpChartData?.curPrice) {
+        const plan = scalpChartState.plan;
+        const delta = lastScalpChartData.curPrice - plan.entry;
+        plan.entry = lastScalpChartData.curPrice;
+        plan.sl += delta;
+        plan.tp += delta;
+        plan.customEntry = false;
+        syncPlanToInputs();
+        drawScalpCanvas(lastScalpChartData);
+      }
+    });
+
+    canvas.addEventListener("wheel", (e) => {
+      if (!lastScalpChartData) return;
+      e.preventDefault();
+      const total = (lastScalpChartData.candles || []).length;
+      const stepZoom = e.deltaY > 0 ? 10 : -10;
+      scalpChartState.visibleCount = Math.max(24, Math.min(total, scalpChartState.visibleCount + stepZoom));
+      scalpChartState.panOffset = Math.min(scalpChartState.panOffset, Math.max(0, total - scalpChartState.visibleCount));
+      drawScalpCanvas(lastScalpChartData);
+    }, { passive: false });
+
+    // Botones de la barra de herramientas Pro
+    document.getElementById("scalp-tool-plan-long")?.addEventListener("click", () => {
+      if (scalpChartState.tool === "plan_long") {
+        scalpChartState.tool = null;
+        scalpChartState.plan = null;
+        updateScalpPlanBar();
+        if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+      } else {
+        startPlanOnChart("LONG");
+      }
+    });
+    document.getElementById("scalp-tool-plan-short")?.addEventListener("click", () => {
+      if (scalpChartState.tool === "plan_short") {
+        scalpChartState.tool = null;
+        scalpChartState.plan = null;
+        updateScalpPlanBar();
+        if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+      } else {
+        startPlanOnChart("SHORT");
+      }
+    });
+    document.getElementById("scalp-tool-ruler")?.addEventListener("click", () => {
+      if (scalpChartState.tool === "ruler") {
+        scalpChartState.tool = null;
+        scalpChartState.ruler = null;
+      } else {
+        scalpChartState.tool = "ruler";
+        scalpChartState.plan = null;
+        scalpChartState.ruler = null;
+      }
+      updateScalpPlanBar();
+      if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+    });
+    document.getElementById("scalp-tool-clear")?.addEventListener("click", () => {
+      scalpChartState.tool = null;
+      scalpChartState.plan = null;
+      scalpChartState.ruler = null;
+      updateScalpPlanBar();
+      if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+    });
+    document.getElementById("scalp-zoom-in")?.addEventListener("click", () => {
+      if (!lastScalpChartData) return;
+      scalpChartState.visibleCount = Math.max(24, scalpChartState.visibleCount - 14);
+      drawScalpCanvas(lastScalpChartData);
+    });
+    document.getElementById("scalp-zoom-out")?.addEventListener("click", () => {
+      if (!lastScalpChartData) return;
+      const total = (lastScalpChartData.candles || []).length;
+      scalpChartState.visibleCount = Math.min(total, scalpChartState.visibleCount + 14);
+      drawScalpCanvas(lastScalpChartData);
+    });
+    document.getElementById("scalp-zoom-reset")?.addEventListener("click", () => {
+      scalpChartState.visibleCount = 68;
+      scalpChartState.panOffset = 0;
+      if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+    });
+    document.getElementById("scalp-btn-exec-plan")?.addEventListener("click", () => {
+      const plan = scalpChartState.plan;
+      if (!plan) return;
+      syncPlanToInputs();
+      const targetBtn = document.getElementById(plan.side === "LONG" ? "scalp-btn-long" : "scalp-btn-short");
+      scalpChartState.tool = null;
+      scalpChartState.plan = null;
+      updateScalpPlanBar();
+      if (targetBtn) targetBtn.click();
+    });
+
+    // Sincronizar si el usuario cambia SL / TP desde los inputs o botones de modo
+    ["scalp-sl", "scalp-tp", "scalp-margin", "scalp-lev"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("input", () => {
+        if (scalpChartState.drag) return;
+        const plan = scalpChartState.plan;
+        if (!plan) return;
+        const slPct = parseFloat(document.getElementById("scalp-sl")?.value || "0.9") || 0.9;
+        const tpPct = parseFloat(document.getElementById("scalp-tp")?.value || "2.2") || 2.2;
+        plan.sl = plan.side === "LONG" ? plan.entry * (1 - slPct / 100) : plan.entry * (1 + slPct / 100);
+        plan.tp = plan.side === "LONG" ? plan.entry * (1 + tpPct / 100) : plan.entry * (1 - tpPct / 100);
+        updateScalpPlanBar();
+        if (lastScalpChartData) drawScalpCanvas(lastScalpChartData);
+      });
+    });
+  }
+
   function drawScalpCanvas(data) {
+    bindScalpChartInteractions();
     const canvas = document.getElementById("scalp-chart-canvas");
     if (!canvas || !data || !Array.isArray(data.candles) || data.candles.length === 0) return;
     const rect = canvas.getBoundingClientRect();
     if (rect.width < 50) return;
+    const H = Math.round(rect.height) || 365;
+    const W = rect.width;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(rect.width * dpr);
-    canvas.height = Math.round(260 * dpr);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
 
-    const W = rect.width;
-    const H = 260;
-    const padL = 8, padR = 64, padT = 12, padB = 22;
+    const padL = 8, padR = 72, padT = 14, padB = 24;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-
     ctx.clearRect(0, 0, W, H);
-    const candles = data.candles;
-    const emaSeries = data.ema20Series || [];
+
+    const allCandles = data.candles;
+    const allEma20 = data.ema20Series || [];
+    const allEma50 = data.ema50Series || [];
+    const total = allCandles.length;
+    const vis = Math.max(24, Math.min(total, scalpChartState.visibleCount));
+    const pan = Math.max(0, Math.min(total - vis, scalpChartState.panOffset));
+    const endIdx = total - pan;
+    const startIdx = Math.max(0, endIdx - vis);
+    const candles = allCandles.slice(startIdx, endIdx);
+    const ema20Slice = allEma20.slice(startIdx, endIdx);
+    const ema50Slice = allEma50.slice(startIdx, endIdx);
+
+    // Si cambió de moneda, limpiar plan/regla anterior
+    if (scalpChartState.plan && scalpChartState.plan.symbol !== data.symbol) {
+      scalpChartState.plan = null;
+      scalpChartState.tool = null;
+      updateScalpPlanBar();
+    }
+    // Si el plan sigue activo sin entrada personalizada, actualizar entrada al precio vivo
+    if (scalpChartState.plan && !scalpChartState.plan.customEntry && data.curPrice > 0 && !scalpChartState.drag) {
+      const p = scalpChartState.plan;
+      const slPct = Math.abs((p.sl - p.entry) / p.entry);
+      const tpPct = Math.abs((p.tp - p.entry) / p.entry);
+      p.entry = data.curPrice;
+      p.sl = p.side === "LONG" ? p.entry * (1 - slPct) : p.entry * (1 + slPct);
+      p.tp = p.side === "LONG" ? p.entry * (1 + tpPct) : p.entry * (1 - tpPct);
+      updateScalpPlanBar();
+    }
 
     const positions = window._latestFutPositions || [];
     const activePos = positions.find((p) => p.symbol === data.symbol);
 
-    let minP = Infinity, maxP = -Infinity;
+    let minP = Infinity, maxP = -Infinity, maxVol = 0;
     for (const c of candles) {
       if (c.l < minP) minP = c.l;
       if (c.h > maxP) maxP = c.h;
+      if ((c.volQuote || 0) > maxVol) maxVol = c.volQuote || 0;
     }
-    for (const e of emaSeries) {
+    for (const e of ema20Slice) {
+      if (e < minP) minP = e;
+      if (e > maxP) maxP = e;
+    }
+    for (const e of ema50Slice) {
       if (e < minP) minP = e;
       if (e > maxP) maxP = e;
     }
     if (activePos) {
-      minP = Math.min(minP, activePos.stopLossPrice, activePos.trailingTriggerPrice, activePos.entryPrice);
-      maxP = Math.max(maxP, activePos.stopLossPrice, activePos.trailingTriggerPrice, activePos.entryPrice);
+      minP = Math.min(minP, activePos.stopLossPrice, activePos.trailingTriggerPrice || activePos.entryPrice, activePos.entryPrice);
+      maxP = Math.max(maxP, activePos.stopLossPrice, activePos.trailingTriggerPrice || activePos.entryPrice, activePos.entryPrice);
+    }
+    if (scalpChartState.plan) {
+      const pl = scalpChartState.plan;
+      minP = Math.min(minP, pl.sl, pl.tp, pl.entry);
+      maxP = Math.max(maxP, pl.sl, pl.tp, pl.entry);
     }
     const span = maxP - minP || maxP * 0.01 || 1;
-    minP -= span * 0.08;
-    maxP += span * 0.08;
+    minP -= span * 0.09;
+    maxP += span * 0.09;
     const yOf = (price) => padT + ((maxP - price) / (maxP - minP)) * plotH;
+    const step = plotW / candles.length;
 
-    // Grid horizontal
-    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    scalpChartState.layout = {
+      W, H, padL, padR, padT, padB, plotW, plotH,
+      minP, maxP, startIdx, sliceLen: candles.length, step
+    };
+
+    // Grid horizontal + eje Y derecho
+    ctx.strokeStyle = "rgba(148,163,184,0.08)";
     ctx.lineWidth = 1;
     ctx.fillStyle = "#94a3b8";
-    ctx.font = "10px system-ui, sans-serif";
-    for (let i = 0; i <= 4; i++) {
-      const pVal = minP + ((maxP - minP) * i) / 4;
+    ctx.font = "10.5px system-ui, sans-serif";
+    for (let i = 0; i <= 5; i++) {
+      const pVal = minP + ((maxP - minP) * i) / 5;
       const y = yOf(pVal);
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(W - padR, y);
       ctx.stroke();
-      const dec = pVal < 1 ? 4 : (pVal < 100 ? 3 : 2);
-      ctx.fillText(pVal.toFixed(dec), W - padR + 5, y + 3);
+      ctx.fillText(fmtChartPrice(pVal), W - padR + 6, y + 3.5);
     }
 
-    // Velas
-    const step = plotW / candles.length;
-    const bodyW = Math.max(2, step * 0.62);
+    // Histograma de volumen sutil en el 18% inferior
+    if (maxVol > 0) {
+      const volMaxH = plotH * 0.18;
+      const bodyW = Math.max(2, step * 0.62);
+      candles.forEach((c, idx) => {
+        const cx = padL + idx * step + step / 2;
+        const vh = ((c.volQuote || 0) / maxVol) * volMaxH;
+        ctx.fillStyle = c.c >= c.o ? "rgba(16,185,129,0.16)" : "rgba(239,68,68,0.16)";
+        ctx.fillRect(cx - bodyW / 2, padT + plotH - vh, bodyW, vh);
+      });
+    }
+
+    // Velas japonesas
+    const bodyW = Math.max(2, step * 0.64);
     candles.forEach((c, idx) => {
       const cx = padL + idx * step + step / 2;
       const isUp = c.c >= c.o;
       const col = isUp ? "#10b981" : "#ef4444";
       ctx.strokeStyle = col;
       ctx.fillStyle = col;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.moveTo(cx, yOf(c.h));
       ctx.lineTo(cx, yOf(c.l));
@@ -4827,24 +5229,37 @@
       ctx.fillRect(cx - bodyW / 2, top, bodyW, h);
     });
 
-    // Línea EMA20
-    if (emaSeries.length === candles.length) {
-      ctx.strokeStyle = "#f59e0b";
-      ctx.lineWidth = 1.8;
+    // EMA50 (violeta) + EMA20 (dorado)
+    const drawLineSeries = (arr, color, width) => {
+      if (arr.length !== candles.length) return;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
       ctx.beginPath();
-      emaSeries.forEach((val, idx) => {
+      arr.forEach((val, idx) => {
         const cx = padL + idx * step + step / 2;
         const cy = yOf(val);
         if (idx === 0) ctx.moveTo(cx, cy);
         else ctx.lineTo(cx, cy);
       });
       ctx.stroke();
-    }
+    };
+    drawLineSeries(ema50Slice, "rgba(167,139,250,0.8)", 1.5);
+    drawLineSeries(ema20Slice, "#f59e0b", 1.9);
 
-    const drawHLine = (price, color, label) => {
+    const drawPriceTagRight = (y, text, bgColor, textColor = "#fff") => {
+      const boxH = 17;
+      const boxY = Math.max(padT, Math.min(padT + plotH - boxH, y - boxH / 2));
+      ctx.fillStyle = bgColor;
+      ctx.fillRect(W - padR + 1, boxY, padR - 2, boxH);
+      ctx.fillStyle = textColor;
+      ctx.font = "bold 10px system-ui, sans-serif";
+      ctx.fillText(text, W - padR + 5, boxY + 12);
+    };
+
+    const drawHLine = (price, color, label, dashed = true) => {
       const y = yOf(price);
       ctx.save();
-      ctx.setLineDash([4, 4]);
+      if (dashed) ctx.setLineDash([4, 4]);
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.3;
       ctx.beginPath();
@@ -4852,23 +5267,153 @@
       ctx.lineTo(W - padR, y);
       ctx.stroke();
       ctx.restore();
-      ctx.fillStyle = color;
-      ctx.fillText(label, padL + 4, Math.max(padT + 10, y - 3));
+      if (label) {
+        ctx.fillStyle = color;
+        ctx.font = "bold 10.5px system-ui, sans-serif";
+        ctx.fillText(label, padL + 6, Math.max(padT + 11, y - 4));
+      }
+      drawPriceTagRight(y, fmtChartPrice(price), color, "#090d16");
     };
 
-    if (activePos) {
-      drawHLine(activePos.entryPrice, "#38bdf8", `Entrada $${activePos.entryPrice.toFixed(3)}`);
-      drawHLine(activePos.stopLossPrice, "#f87171", `SL $${activePos.stopLossPrice.toFixed(3)}`);
-      drawHLine(activePos.trailingTriggerPrice, "#34d399", `TP $${activePos.trailingTriggerPrice.toFixed(3)}`);
+    // 🎯 CAJA DE PLANIFICACIÓN ESTILO TRADINGVIEW (ARRRASTRABLE ANTES DE ENTRAR)
+    if (scalpChartState.plan) {
+      const pl = scalpChartState.plan;
+      const yEnt = yOf(pl.entry);
+      const yTp = yOf(pl.tp);
+      const ySl = yOf(pl.sl);
+      const boxLeft = padL + plotW * 0.25;
+      const boxW = plotW * 0.75;
+
+      // Zona verde (Ganancia)
+      ctx.fillStyle = "rgba(16,185,129,0.18)";
+      ctx.fillRect(boxLeft, Math.min(yEnt, yTp), boxW, Math.abs(yTp - yEnt));
+      // Zona roja (Pérdida)
+      ctx.fillStyle = "rgba(239,68,68,0.18)";
+      ctx.fillRect(boxLeft, Math.min(yEnt, ySl), boxW, Math.abs(ySl - yEnt));
+
+      const margin = parseFloat(document.getElementById("scalp-margin")?.value || "2.5") || 2.5;
+      const lev = parseInt(document.getElementById("scalp-lev")?.value || "5", 10) || 5;
+      const slPct = Math.abs((pl.sl - pl.entry) / pl.entry) * 100;
+      const tpPct = Math.abs((pl.tp - pl.entry) / pl.entry) * 100;
+      const rr = slPct > 0 ? tpPct / slPct : 0;
+      const slUsd = (margin * (slPct * lev + 0.1 * lev)) / 100;
+      const tpUsd = (margin * Math.max(0, tpPct * lev - 0.1 * lev)) / 100;
+
+      // Líneas + manijas arrastrables TP / SL / Entrada
+      const drawDragHandle = (y, color, text, isCenter = false) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isCenter ? 1.8 : 2.1;
+        ctx.beginPath();
+        ctx.moveTo(boxLeft, y);
+        ctx.lineTo(W - padR, y);
+        ctx.stroke();
+
+        // Círculo manija a la izquierda de la caja
+        ctx.fillStyle = "#090d16";
+        ctx.beginPath();
+        ctx.arc(boxLeft, y, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Etiqueta flotante clara
+        ctx.font = "bold 10.5px system-ui, sans-serif";
+        const tw = ctx.measureText(text).width + 12;
+        const bx = boxLeft + 10;
+        const by = Math.max(padT + 2, Math.min(padT + plotH - 18, y - 9));
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(bx, by, tw, 18, 4) : ctx.fillRect(bx, by, tw, 18);
+        ctx.fill();
+        ctx.fillStyle = "#090d16";
+        ctx.fillText(text, bx + 6, by + 12.5);
+        drawPriceTagRight(y, fmtChartPrice(isCenter ? pl.entry : (color === "#34d399" ? pl.tp : pl.sl)), color, "#090d16");
+      };
+
+      drawDragHandle(yTp, "#34d399", `🎯 TP +${tpPct.toFixed(2)}% (+$${tpUsd.toFixed(2)}) ↕`);
+      drawDragHandle(ySl, "#f87171", `🛑 SL -${slPct.toFixed(2)}% (-$${slUsd.toFixed(2)}) ↕`);
+      drawDragHandle(yEnt, "#38bdf8", `⚡ ${pl.side} · RR 1:${rr.toFixed(1)} ↕`, true);
+    } else if (activePos) {
+      drawHLine(activePos.entryPrice, "#38bdf8", `Entrada $${fmtChartPrice(activePos.entryPrice)}`);
+      drawHLine(activePos.stopLossPrice, "#f87171", `SL $${fmtChartPrice(activePos.stopLossPrice)}`);
+      if (activePos.trailingTriggerPrice > 0) {
+        drawHLine(activePos.trailingTriggerPrice, "#34d399", `TP $${fmtChartPrice(activePos.trailingTriggerPrice)}`);
+      }
     } else if (data.curPrice > 0) {
-      drawHLine(data.curPrice, "#38bdf8", `Ahora $${data.curPrice.toFixed(data.curPrice < 1 ? 4 : 2)}`);
+      drawHLine(data.curPrice, "#38bdf8", `Ahora $${fmtChartPrice(data.curPrice)}`);
     }
 
-    // Hora inicio / fin
+    // 📐 REGLA LIBRE (si el usuario midió entre 2 puntos)
+    if (scalpChartState.ruler) {
+      const r = scalpChartState.ruler;
+      const rx = Math.min(r.x1, r.x2);
+      const ry = Math.min(r.y1, r.y2);
+      const rw = Math.abs(r.x2 - r.x1);
+      const rh = Math.abs(r.y2 - r.y1);
+      const pct = r.p1 > 0 ? ((r.p2 - r.p1) / r.p1) * 100 : 0;
+      const isPos = pct >= 0;
+      const rCol = isPos ? "#34d399" : "#f87171";
+      ctx.fillStyle = isPos ? "rgba(16,185,129,0.16)" : "rgba(239,68,68,0.16)";
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = rCol;
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(rx, ry, rw, rh);
+      const bars = Math.abs((r.idx2 || 0) - (r.idx1 || 0));
+      const lbl = `📐 ${isPos ? "+" : ""}${pct.toFixed(2)}% (${isPos ? "+" : ""}${fmtChartPrice(r.p2 - r.p1)}) · ${bars} velas`;
+      ctx.font = "bold 11px system-ui, sans-serif";
+      const lw = ctx.measureText(lbl).width + 14;
+      const lx = Math.max(padL + 4, Math.min(W - padR - lw - 4, rx + rw / 2 - lw / 2));
+      const ly = Math.max(padT + 4, ry - 22);
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(lx, ly, lw, 20);
+      ctx.strokeStyle = rCol;
+      ctx.strokeRect(lx, ly, lw, 20);
+      ctx.fillStyle = rCol;
+      ctx.fillText(lbl, lx + 7, ly + 14);
+    }
+
+    // Crosshair + OHLCV HUD al pasar el cursor
+    const hudEl = document.getElementById("scalp-ohlc-hud");
+    if (scalpChartState.hover) {
+      const { x, y } = scalpChartState.hover;
+      if (x >= padL && x <= W - padR && y >= padT && y <= padT + plotH) {
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = "rgba(226,232,240,0.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, padT + plotH);
+        ctx.moveTo(padL, y);
+        ctx.lineTo(W - padR, y);
+        ctx.stroke();
+        ctx.restore();
+
+        const hp = maxP - ((y - padT) / plotH) * (maxP - minP);
+        drawPriceTagRight(y, fmtChartPrice(hp), "#334155", "#f8fafc");
+
+        const relIdx = Math.max(0, Math.min(candles.length - 1, Math.floor((x - padL) / step)));
+        const hc = candles[relIdx];
+        if (hc && hudEl) {
+          const chg = hc.o > 0 ? ((hc.c - hc.o) / hc.o) * 100 : 0;
+          const col = chg >= 0 ? "#34d399" : "#f87171";
+          hudEl.innerHTML =
+            `O:<b>${fmtChartPrice(hc.o)}</b> H:<b>${fmtChartPrice(hc.h)}</b> L:<b>${fmtChartPrice(hc.l)}</b> C:<b style="color:${col};">${fmtChartPrice(hc.c)} (${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%)</b>`;
+        }
+      }
+    } else if (hudEl) {
+      hudEl.innerHTML = `🕯️ Velas (${candles.length}) · <span style="color:#f59e0b;">━━ EMA20</span> · <span style="color:#a78bfa;">━━ EMA50</span> · Arrastra para mover, rueda para zoom`;
+    }
+
+    // Marcas de tiempo en eje X
     const fmtT = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     ctx.fillStyle = "#64748b";
-    ctx.fillText(fmtT(candles[0].t), padL, H - 5);
-    ctx.fillText(fmtT(candles[candles.length - 1].t), W - padR - 36, H - 5);
+    ctx.font = "10px system-ui, sans-serif";
+    const midIdx = Math.floor(candles.length / 2);
+    ctx.fillText(fmtT(candles[0].t), padL, H - 6);
+    if (candles[midIdx]) ctx.fillText(fmtT(candles[midIdx].t), padL + plotW / 2 - 16, H - 6);
+    ctx.fillText(fmtT(candles[candles.length - 1].t), W - padR - 36, H - 6);
   }
 
   async function refreshScalpChart() {
