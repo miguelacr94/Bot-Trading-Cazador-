@@ -4794,6 +4794,9 @@
     if (clearBtn) {
       clearBtn.style.display = (scalpChartState.plan || scalpChartState.ruler || scalpChartState.tool) ? "inline-block" : "none";
     }
+    if (typeof updateScalpRsiTrafficPill === "function" && lastScalpChartData) {
+      updateScalpRsiTrafficPill(lastScalpChartData);
+    }
     if (!bar || !sumEl) return;
 
     const plan = scalpChartState.plan;
@@ -5416,6 +5419,59 @@
     ctx.fillText(fmtT(candles[candles.length - 1].t), W - padR - 36, H - 6);
   }
 
+  function updateScalpRsiTrafficPill(data) {
+    const pill = document.getElementById("scalp-rsi-traffic-pill");
+    if (!pill || !data || typeof data.rsi14 !== "number") return;
+    const rsi = data.rsi14;
+    const planSide = scalpChartState.plan?.side || null;
+    const trendSide = (data.emaDiffPct || 0) >= 0 ? "LONG" : "SHORT";
+    const refSide = planSide || trendSide;
+
+    let tone = "neutral"; // "good" | "neutral" | "bad"
+    let label = "Neutro";
+
+    if (refSide === "LONG") {
+      if (rsi <= 56) {
+        tone = "good";
+        label = rsi <= 30 ? "Favorable (Rebote LONG)" : "Favorable (LONG)";
+      } else if (rsi < 68) {
+        tone = "neutral";
+        label = "Neutro (LONG)";
+      } else {
+        tone = "bad";
+        label = "Poco favorable (Sobrecompra)";
+      }
+    } else {
+      if (rsi >= 44) {
+        tone = "good";
+        label = rsi >= 70 ? "Favorable (Rechazo SHORT)" : "Favorable (SHORT)";
+      } else if (rsi > 32) {
+        tone = "neutral";
+        label = "Neutro (SHORT)";
+      } else {
+        tone = "bad";
+        label = "Poco favorable (Sobreventa)";
+      }
+    }
+
+    if (tone === "good") {
+      pill.textContent = `🟢 RSI ${rsi.toFixed(1)} · ${label}`;
+      pill.style.color = "#34d399";
+      pill.style.background = "rgba(16,185,129,0.16)";
+      pill.style.borderColor = "rgba(52,211,153,0.55)";
+    } else if (tone === "bad") {
+      pill.textContent = `🔴 RSI ${rsi.toFixed(1)} · ${label}`;
+      pill.style.color = "#f87171";
+      pill.style.background = "rgba(239,68,68,0.16)";
+      pill.style.borderColor = "rgba(248,113,113,0.55)";
+    } else {
+      pill.textContent = `🟠 RSI ${rsi.toFixed(1)} · ${label}`;
+      pill.style.color = "#fb923c";
+      pill.style.background = "rgba(251,146,60,0.15)";
+      pill.style.borderColor = "rgba(251,146,60,0.5)";
+    }
+  }
+
   async function refreshScalpChart() {
     const symEl = document.getElementById("scalp-symbol");
     if (!symEl) return;
@@ -5431,6 +5487,7 @@
       if (pEl && data.curPrice) {
         pEl.textContent = "$" + data.curPrice.toFixed(data.curPrice < 1 ? 4 : 2);
       }
+      updateScalpRsiTrafficPill(data);
       const stEl = document.getElementById("scalp-chart-status");
       if (stEl) stEl.textContent = `Actualizado ${new Date().toLocaleTimeString()}`;
 
