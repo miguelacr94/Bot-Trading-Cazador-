@@ -2802,6 +2802,240 @@
       font-size: 14.5px;
     }
   }
+
+  /* =====================================================================
+     📱 MODO APP EXCHANGE PROFESIONAL (ESTILO BINANCE / TRADINGVIEW MOBILE)
+     ===================================================================== */
+  html, body {
+    overflow-x: hidden;
+  }
+  .kpi-value, .pos-price, .fut-kpi-val, #scalp-live-price, #scalp-rsi-traffic-pill {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Ocultos en escritorio (>768px) */
+  #mobile-bottom-nav,
+  #mob-summary-toggle-wrap,
+  #spot-mobile-subnav {
+    display: none;
+  }
+
+  @media (max-width: 768px) {
+    body {
+      background: #0b0e14 !important;
+      color: #eaecef;
+    }
+    .container {
+      padding: 10px 12px calc(82px + env(safe-area-inset-bottom, 0px)) 12px !important;
+    }
+
+    /* App Bar compacto estilo Binance Mobile */
+    header {
+      flex-direction: row !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 8px !important;
+      margin-bottom: 10px !important;
+      padding-bottom: 10px !important;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .brand-icon {
+      width: 34px !important;
+      height: 34px !important;
+      font-size: 18px !important;
+      border-radius: 10px !important;
+    }
+    .brand-text h1 {
+      font-size: 15.5px !important;
+      letter-spacing: -0.01em;
+    }
+    .brand-text p {
+      display: none;
+    }
+    .header-actions {
+      width: auto !important;
+      justify-content: flex-end !important;
+      gap: 5px !important;
+    }
+    .header-actions > * {
+      font-size: 10px !important;
+      padding: 4px 7px !important;
+      border-radius: 8px !important;
+    }
+
+    /* Toggle desplegable para Billetera/Depósitos/Sesión (evita 3 pantallas de scroll antes de operar) */
+    #mob-summary-toggle-wrap {
+      display: block;
+      margin-bottom: 10px;
+    }
+    #mob-summary-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #131822;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: #cbd5e1;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 9px 12px;
+      border-radius: 11px;
+      cursor: pointer;
+    }
+    body:not(.mob-summary-open) #wallet-split-banner,
+    body:not(.mob-summary-open) #crossover-comparison-card,
+    body:not(.mob-summary-open) #session-orchestrator-banner {
+      display: none !important;
+    }
+
+    /* KPIs siempre en 2x2 limpios tipo Binance Wallet (incluso en 360px) */
+    .kpi-grid {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 8px !important;
+      margin-bottom: 12px !important;
+    }
+    .kpi-card {
+      background: #131822 !important;
+      border: 1px solid rgba(255, 255, 255, 0.08) !important;
+      padding: 11px 11px !important;
+      border-radius: 12px !important;
+      box-shadow: none !important;
+    }
+    .kpi-title {
+      font-size: 10.5px !important;
+      color: #848e9c !important;
+    }
+    .kpi-value {
+      font-size: 17px !important;
+      margin: 4px 0 2px 0 !important;
+      line-height: 1.15;
+    }
+    .kpi-sub {
+      font-size: 10px !important;
+      color: #848e9c !important;
+    }
+
+    /* Ocultar barra superior de pestañas (reemplazada por Bottom Nav nativo) */
+    .main-tabs-nav {
+      display: none !important;
+    }
+
+    /* Sub-tabs pegajosos de Spot en móvil (Activas / Seguro / Radar / Historial) */
+    #spot-mobile-subnav {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      position: sticky;
+      top: 6px;
+      z-index: 40;
+      background: rgba(19, 24, 34, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+      padding: 4px;
+      margin-bottom: 12px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+    }
+    .spot-subnav-btn {
+      background: transparent;
+      border: none;
+      color: #848e9c;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 8px 4px;
+      border-radius: 9px;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.18s ease;
+    }
+    .spot-subnav-btn.active {
+      background: linear-gradient(135deg, #f0b90b, #d97706);
+      color: #0b0e14;
+      box-shadow: 0 2px 10px rgba(240, 185, 11, 0.3);
+    }
+    .spot-pane {
+      display: none !important;
+    }
+    .spot-pane.spot-pane-active {
+      display: block !important;
+    }
+
+    /* Futuros móvil: gráfico cómodo y controles táctiles */
+    #scalp-chart-canvas {
+      height: 300px !important;
+    }
+    #scalp-mode-selector {
+      gap: 5px !important;
+    }
+    #scalp-mode-selector .scalp-mode-btn {
+      padding: 8px 3px !important;
+      font-size: 10.5px !important;
+    }
+    #scalp-rsi-traffic-pill {
+      font-size: 11px !important;
+      padding: 5px 9px !important;
+    }
+
+    /* Barra de Navegación Inferior Fija (Estilo App Binance / Bybit / OKX) */
+    #mobile-bottom-nav {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 9990;
+      background: rgba(13, 17, 25, 0.94);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 6px 6px calc(8px + env(safe-area-inset-bottom, 0px)) 6px;
+      box-shadow: 0 -8px 26px rgba(0, 0, 0, 0.55);
+    }
+    .mob-nav-btn {
+      background: transparent;
+      border: none;
+      color: #848e9c;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 5px 2px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 10px;
+      font-weight: 700;
+      position: relative;
+      transition: color 0.15s, background 0.15s;
+    }
+    .mob-nav-btn .mob-nav-ico {
+      font-size: 18px;
+      line-height: 1.1;
+    }
+    .mob-nav-btn.active {
+      color: #f0b90b;
+      background: rgba(240, 185, 11, 0.1);
+    }
+    .mob-nav-dot {
+      position: absolute;
+      top: 3px;
+      right: 18%;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #0ecb81;
+      color: #0b0e14;
+      font-size: 9px;
+      font-weight: 900;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+  }
 </style>
 </head>
 <body>
@@ -2840,6 +3074,14 @@
     </header>
 
       
+      <!-- 📱 TOGGLE COMPACTO MÓVIL: BILLETERA, DEPÓSITOS Y RÉGIMEN (oculta paneles largos hasta tocar) -->
+      <div id="mob-summary-toggle-wrap">
+        <button id="mob-summary-toggle" type="button">
+          <span>💼 Billetera, Depósitos y Régimen del Mercado</span>
+          <span id="mob-summary-chevron" style="color:#f0b90b;">Ver ▾</span>
+        </button>
+      </div>
+
       <!-- ORQUESTADOR DE SESIONES & RESERVA DE LIQUIDEZ -->
       <div id="session-orchestrator-banner" style="display:none; background: linear-gradient(135deg, rgba(30, 41, 59, 0.85), rgba(15, 23, 42, 0.95)); border: 1px solid rgba(96, 165, 250, 0.35); border-radius: 12px; padding: 12px 18px; margin: 0 0 20px 0; box-shadow: 0 4px 14px rgba(0,0,0,0.25);">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -3275,6 +3517,15 @@
     <!-- TAB 1: OPERACIONES SPOT -->
     <div class="tab-content active" id="tab-spot">
 
+      <!-- 📱 SUB-TABS MÓVIL DE SPOT (ESTILO BINANCE APP: ACTIVAS / SEGURO / RADAR / HISTORIAL) -->
+      <div id="spot-mobile-subnav">
+        <button type="button" class="spot-subnav-btn active" data-spot-pane="active">💼 Activas</button>
+        <button type="button" class="spot-subnav-btn" data-spot-pane="shield">🛡️ Seguro</button>
+        <button type="button" class="spot-subnav-btn" data-spot-pane="radar">📡 Radar</button>
+        <button type="button" class="spot-subnav-btn" data-spot-pane="history">🏆 Historial</button>
+      </div>
+
+      <div class="spot-pane" data-spot-pane-id="shield">
       <!-- 🪙 SELECTOR DE MONEDAS HABILITADAS PARA FUTURAS COMPRAS -->
       <div id="coin-buy-toggles-box" style="margin-bottom:16px; background:linear-gradient(135deg, rgba(15,23,42,0.92), rgba(30,41,59,0.85)); border:1px solid rgba(59,130,246,0.28); border-radius:12px; padding:12px 16px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
@@ -3364,7 +3615,9 @@
           <!-- Se inyectan las tarjetas vivas -->
         </div>
       </div>
+      </div><!-- /spot-pane shield -->
 
+      <div class="spot-pane spot-pane-active" data-spot-pane-id="active">
       <!-- Active Positions Section -->
       <div class="section-title">
         <h2>🏹 Compras Activas (Trailing Take Profit)</h2>
@@ -3380,7 +3633,9 @@
         <div id="positions-empty">🎯 <b>Sin posiciones abiertas.</b><br><span style="font-size:13px">El bot está escaneando el radar para comprar en la próxima caída confirmada.</span></div>
         <!-- Se inyectan y actualizan fluidamente in-place -->
       </div>
+      </div><!-- /spot-pane active -->
 
+      <div class="spot-pane" data-spot-pane-id="radar">
       <!-- Split: Radar de Caídas y Gráfica PnL -->
       <div class="dashboard-split">
         
@@ -3437,7 +3692,9 @@
       </div>
 
     </div>
+      </div><!-- /spot-pane radar -->
 
+      <div class="spot-pane" data-spot-pane-id="history">
     <!-- Historial de Ciclos Ganados -->
     <div class="history-card">
       <div class="section-title">
@@ -3469,6 +3726,7 @@
         </table>
       </div>
     </div>
+      </div><!-- /spot-pane history -->
     </div>
 
     <!-- TAB NUEVO: PISOS, TECHOS & PATRONES DE MERCADO -->
@@ -5457,5 +5715,31 @@
       </div>
     </div>
   </div>
+
+  <!-- 📱 BARRA DE NAVEGACIÓN INFERIOR FIJA (ESTILO APP BINANCE / BYBIT / TRADINGVIEW) -->
+  <nav id="mobile-bottom-nav" aria-label="Navegación móvil">
+    <button type="button" class="mob-nav-btn active" data-mob-tab="tab-spot">
+      <span class="mob-nav-ico">🏹</span>
+      <span>Spot</span>
+      <span class="mob-nav-dot" id="mob-spot-dot"></span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-tab="tab-futures">
+      <span class="mob-nav-ico">⚡</span>
+      <span>Futuros</span>
+      <span class="mob-nav-dot" id="mob-fut-dot" style="background:#a78bfa; color:#fff;"></span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-tab="tab-ranges">
+      <span class="mob-nav-ico">📐</span>
+      <span>Rangos</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-tab="tab-strategies">
+      <span class="mob-nav-ico">⚙️</span>
+      <span>Bot</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-tab="tab-analysis">
+      <span class="mob-nav-ico">📊</span>
+      <span>Análisis</span>
+    </button>
+  </nav>
 </body>
 </html>

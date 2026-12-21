@@ -3428,6 +3428,20 @@
       safeRender("shadowCaptures", () => renderShadowCaptures(d));
       safeRender("lossRecoveryMemory", () => renderLossRecoveryMemory(d));
       safeRender("fridayBenchmark", () => renderFridayBenchmark(d.fridayBenchmark));
+
+      // Sincronizar badges numéricos de la barra inferior móvil (Spot y Futuros)
+      const mobSpotDot = document.getElementById("mob-spot-dot");
+      if (mobSpotDot) {
+        const sc = Array.isArray(d.positions) ? d.positions.length : 0;
+        mobSpotDot.textContent = String(sc);
+        mobSpotDot.style.display = sc > 0 ? "flex" : "none";
+      }
+      const mobFutDot = document.getElementById("mob-fut-dot");
+      if (mobFutDot) {
+        const fc = Array.isArray(d.futuresTelemetry?.positions) ? d.futuresTelemetry.positions.length : 0;
+        mobFutDot.textContent = String(fc);
+        mobFutDot.style.display = fc > 0 ? "flex" : "none";
+      }
       safeRender("radar", () => renderRadar(d.radar));
       safeRender("history", () => renderHistory(d.recentCycles));
       if (d.futuresTelemetry) {
@@ -6215,8 +6229,67 @@
     }
   }
 
+  function initMobileExchangeAppShell() {
+    // 1. Toggle compacto de Billetera, Depósitos y Régimen en móvil
+    const sumBtn = document.getElementById("mob-summary-toggle");
+    const sumChev = document.getElementById("mob-summary-chevron");
+    if (sumBtn) {
+      sumBtn.addEventListener("click", () => {
+        const open = document.body.classList.toggle("mob-summary-open");
+        if (sumChev) sumChev.textContent = open ? "Ocultar ▴" : "Ver ▾";
+      });
+    }
+
+    // 2. Sub-tabs pegajosos de Spot en móvil (Activas / Seguro / Radar / Historial)
+    const spotSub = document.getElementById("spot-mobile-subnav");
+    if (spotSub) {
+      spotSub.addEventListener("click", (e) => {
+        const btn = e.target.closest(".spot-subnav-btn");
+        if (!btn) return;
+        const paneId = btn.dataset.spotPane;
+        if (!paneId) return;
+        spotSub.querySelectorAll(".spot-subnav-btn").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        document.querySelectorAll("#tab-spot .spot-pane").forEach((p) => {
+          p.classList.toggle("spot-pane-active", p.dataset.spotPaneId === paneId);
+        });
+        if (paneId === "radar" && typeof pnlChartInstance !== "undefined" && pnlChartInstance) {
+          setTimeout(() => { try { pnlChartInstance.resize(); } catch {} }, 60);
+        }
+      });
+    }
+
+    // 3. Barra de Navegación Inferior Fija sincronizada con las pestañas principales
+    const mobNav = document.getElementById("mobile-bottom-nav");
+    if (mobNav) {
+      const syncMobActive = (tabId) => {
+        mobNav.querySelectorAll(".mob-nav-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.mobTab === tabId);
+        });
+      };
+      mobNav.addEventListener("click", (e) => {
+        const btn = e.target.closest(".mob-nav-btn");
+        if (!btn) return;
+        const tabId = btn.dataset.mobTab;
+        if (!tabId) return;
+        const mainBtn = document.querySelector(`.main-tab-btn[data-tab="${tabId}"]`);
+        if (mainBtn) mainBtn.click();
+        syncMobActive(tabId);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+      document.querySelectorAll(".main-tab-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          const t = b.getAttribute("data-tab");
+          if (t) syncMobActive(t);
+        });
+      });
+    }
+  }
+
   initFloatingPipWidget();
   initMobileBrokerFuturesUI();
+  initMobileExchangeAppShell();
   initScalpTrainer();
   initMarketRangesModule();
   initEyeCollapsibleSections();
