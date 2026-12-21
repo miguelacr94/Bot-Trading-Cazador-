@@ -1000,6 +1000,42 @@
     }).join("");
   }
 
+  function renderLossRecoveryMemory(d) {
+    const box = $("sl-recovery-box");
+    const listEl = $("sl-recovery-list");
+    const countEl = $("sl-recovery-count");
+    if (!box || !listEl) return;
+    const items = Array.isArray(d.lossRecoveryMemory) ? d.lossRecoveryMemory : [];
+    if (items.length === 0) {
+      box.style.display = "none";
+      return;
+    }
+    box.style.display = "block";
+    if (countEl) countEl.textContent = `🛑 ${items.length} Post-SL`;
+    listEl.innerHTML = items.map((m) => {
+      const shortSym = (m.symbol || "").replace("USDT", "");
+      const exitP = Number(m.exitPrice || 0);
+      const curP = Number(m.curPrice || exitP);
+      const chgSl = Number(m.changeFromSlPct ?? (exitP > 0 ? ((curP - exitP) / exitP) * 100 : 0));
+      const isLower = chgSl < 0;
+      const chgColor = isLower ? "#34d399" : "#fbbf24";
+      const chgText = isLower
+        ? `📉 Bajó ${chgSl.toFixed(2)}% adicional desde SL (más barata)`
+        : `📈 Subió +${chgSl.toFixed(2)}% desde SL (rebotando)`;
+      const capUsdt = Number(m.capitalUsdt || 0);
+      const lossPct = Number(m.lossPct || 0);
+      const lossUsdt = Number(m.lossUsdt || 0);
+      return `<div style="background:rgba(15,23,42,0.88); border:1px solid rgba(248,113,113,0.45); border-radius:8px; padding:10px 12px; font-size:0.78rem; color:#e2e8f0; min-width:265px; flex:1;">
+        <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; margin-bottom:5px; gap:6px;">
+          <span style="color:#fecaca;">🛑 SL EN ${shortSym} (-${lossPct.toFixed(2)}% / -$${lossUsdt.toFixed(2)})</span>
+          <button type="button" onclick="window.openManualBuyModal('${m.symbol}', ${curP}, 50, ${Math.abs(Math.min(0, chgSl)).toFixed(2)})" style="background:linear-gradient(135deg,#f59e0b,#d97706); color:#fff; border:none; border-radius:6px; padding:4px 9px; font-size:0.72rem; font-weight:800; cursor:pointer; white-space:nowrap;">🛒 Recomprar</button>
+        </div>
+        <div style="font-size:0.73rem; color:#94a3b8; margin-bottom:4px;">Precio SL: <b>$${exitP}</b> · Vivo: <b>$${curP}</b> · Capital: <b>$${capUsdt.toFixed(2)}</b></div>
+        <div style="font-size:0.74rem; font-weight:700; color:${chgColor};">${chgText}</div>
+      </div>`;
+    }).join("");
+  }
+
   function renderPositions(list) {
     window.latestPositions = list || [];
     const box = $("positions-container");
@@ -3181,6 +3217,42 @@
       rsiEl.textContent = rsi != null ? Number(rsi).toFixed(1) : "50.0";
       rsiEl.style.color = (rsi != null && rsi <= 40) ? "#10b981" : "#94a3b8";
     }
+
+    // 🚦 Consultar en vivo si la moneda sigue cayendo o está subiendo antes de confirmar la compra
+    const warnEl = $("manual-buy-trend-warning");
+    if (warnEl && sym) {
+      warnEl.style.background = "rgba(148,163,184,0.12)";
+      warnEl.style.borderColor = "rgba(148,163,184,0.35)";
+      warnEl.style.color = "#cbd5e1";
+      warnEl.innerHTML = `🚦 Analizando velas 15m de <b>${sym}</b> en vivo…`;
+      fetch(`/api/spot/buy-check?symbol=${encodeURIComponent(sym)}`)
+        .then((r) => r.json())
+        .then((chk) => {
+          if (!chk || chk.error || manualBuySelectedSymbol !== sym) return;
+          if (prEl && chk.curPrice) prEl.textContent = "$" + fmt(chk.curPrice);
+          if (rsiEl && typeof chk.rsi15m === "number") {
+            rsiEl.textContent = chk.rsi15m.toFixed(1);
+            rsiEl.style.color = chk.rsi15m <= 38 ? "#10b981" : (chk.rsi15m >= 68 ? "#f87171" : "#fbbf24");
+          }
+          if (chk.direction === "FALLING") {
+            warnEl.style.background = "rgba(239,68,68,0.18)";
+            warnEl.style.borderColor = "rgba(248,113,113,0.6)";
+            warnEl.style.color = "#fecaca";
+          } else if (chk.direction === "RISING") {
+            warnEl.style.background = "rgba(16,185,129,0.18)";
+            warnEl.style.borderColor = "rgba(52,211,153,0.6)";
+            warnEl.style.color = "#a7f3d0";
+          } else {
+            warnEl.style.background = "rgba(245,158,11,0.16)";
+            warnEl.style.borderColor = "rgba(251,191,36,0.55)";
+            warnEl.style.color = "#fde68a";
+          }
+          warnEl.innerHTML = `<div style="font-weight:800; margin-bottom:2px;">${chk.headline}</div><div style="font-size:0.73rem; opacity:0.95;">${chk.detail}</div>`;
+        })
+        .catch(() => {
+          warnEl.innerHTML = `⚠️ No se pudo verificar tendencia en vivo. Revisa el gráfico antes de comprar.`;
+        });
+    }
   };
 
   window.setManualBuyQuick = function(amt) {
@@ -3354,6 +3426,7 @@
       safeRender("positions", () => renderPositions(d.positions));
       safeRender("coinBuyToggles", () => renderCoinBuyToggles(d));
       safeRender("shadowCaptures", () => renderShadowCaptures(d));
+      safeRender("lossRecoveryMemory", () => renderLossRecoveryMemory(d));
       safeRender("fridayBenchmark", () => renderFridayBenchmark(d.fridayBenchmark));
       safeRender("radar", () => renderRadar(d.radar));
       safeRender("history", () => renderHistory(d.recentCycles));

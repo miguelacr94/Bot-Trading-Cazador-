@@ -3301,6 +3301,18 @@
         </div>
       </div>
 
+      <!-- 🛑 MEMORIA POST-STOP-LOSS (SEGUIMIENTO DE CAÍDA DESDE STOP-LOSS PARA RECOMPRA INTELIGENTE) -->
+      <div id="sl-recovery-box" style="display:none; margin-bottom:16px; background:linear-gradient(135deg, rgba(69,10,10,0.9), rgba(15,23,42,0.94)); border:1px solid rgba(248,113,113,0.45); border-radius:12px; padding:12px 16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div>
+            <strong style="color:#fecaca; font-size:13px;">🛑 Memoria Post-Stop-Loss (Seguimiento para Recompra)</strong>
+            <span style="display:block; font-size:11px; color:#fca5a5; margin-top:2px;">Muestra cuánto ha bajado o subido cada moneda a partir del Stop-Loss para decidir si recomprar.</span>
+          </div>
+          <span id="sl-recovery-count" style="font-size:11px; font-weight:700; color:#fecaca; background:rgba(239,68,68,0.22); border:1px solid rgba(248,113,113,0.4); padding:3px 9px; border-radius:6px;">0 en vigilancia</span>
+        </div>
+        <div id="sl-recovery-list" style="display:flex; flex-wrap:wrap; gap:10px;"></div>
+      </div>
+
       <!-- 📉 MONITOR DE CAÍDA VS. CIERRE DEL VIERNES (BENCHMARK FIN DE SEMANA) -->
       <div id="friday-benchmark-box" style="display:none; margin-bottom:20px; background:linear-gradient(135deg, rgba(15,23,42,0.96), rgba(30,41,59,0.88)); border:1px solid rgba(239,68,68,0.35); border-radius:12px; padding:16px; box-shadow:0 6px 22px rgba(0,0,0,0.45);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; border-bottom:1px solid rgba(255,255,255,0.08); padding-bottom:10px; flex-wrap:wrap; gap:8px;">
@@ -5401,6 +5413,11 @@
               <span id="manual-buy-cur-rsi" style="color: #10b981; font-weight: 700;">50.0</span>
             </div>
           </div>
+        </div>
+
+        <!-- 🚦 ADVERTENCIA EN VIVO AL COMPRAR: ¿SIGUE CAYENDO O ESTÁ SUBIENDO? -->
+        <div id="manual-buy-trend-warning" style="background: rgba(148,163,184,0.12); border: 1px solid rgba(148,163,184,0.35); border-radius: 9px; padding: 10px 12px; font-size: 0.78rem; line-height: 1.4; color: #e2e8f0;">
+          🚦 Analizando en vivo si la moneda sigue cayendo o está subiendo…
         </div>
 
         <!-- Saldo Manual Disponible -->

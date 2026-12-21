@@ -110,6 +110,7 @@ export class DashboardServer {
     cachedMacroNewsState = null;
     cachedDisabledBuySymbols = [];
     cachedShadowCaptures = {};
+    cachedLossRecoveryMemory = {};
     cachedHotFuturesCoins = {
         ts: 0,
         list: [],
@@ -1414,6 +1415,16 @@ export class DashboardServer {
             macroNewsState: this.cachedMacroNewsState || null,
             disabledBuySymbols: this.cachedDisabledBuySymbols || [],
             shadowCaptures: Object.values(this.cachedShadowCaptures || {}),
+            lossRecoveryMemory: Object.values(this.cachedLossRecoveryMemory || {}).map((m) => {
+                const curP = this.prices[m.symbol] || m.exitPrice || 0;
+                const exitP = Number(m.exitPrice || 0);
+                const changeFromSlPct = exitP > 0 && curP > 0 ? ((curP - exitP) / exitP) * 100 : 0;
+                return {
+                    ...m,
+                    curPrice: curP,
+                    changeFromSlPct: Number(changeFromSlPct.toFixed(2)),
+                };
+            }),
             watchlistSymbols: this.cachedWatchlistSymbols || [
                 "BTCUSDT",
                 "ETHUSDT",
@@ -1695,6 +1706,13 @@ export class DashboardServer {
                 }
                 else {
                     this.cachedShadowCaptures = {};
+                }
+                if (controls.strategySettings.lossRecoveryMemory &&
+                    typeof controls.strategySettings.lossRecoveryMemory === "object") {
+                    this.cachedLossRecoveryMemory = controls.strategySettings.lossRecoveryMemory;
+                }
+                else {
+                    this.cachedLossRecoveryMemory = {};
                 }
                 const coreW = Array.isArray(controls.coreWatchlist || controls.strategySettings.coreWatchlist)
                     ? controls.coreWatchlist || controls.strategySettings.coreWatchlist
@@ -4197,6 +4215,74 @@ export class DashboardServer {
                             hotCoins,
                             signal: autoEntered ? null : bestSignal,
                             exitAdvice,
+                        }));
+                    }
+                    catch (e) {
+                        res.writeHead(500, { "Content-Type": "application/json" });
+                        res.end(JSON.stringify({ error: e.message }));
+                    }
+                })();
+                return;
+            }
+            if (parsedUrl.pathname === "/api/spot/buy-check" &&
+                req.method === "GET") {
+                (async () => {
+                    try {
+                        const sym = String(parsedUrl.searchParams.get("symbol") || "BTCUSDT")
+                            .trim()
+                            .toUpperCase();
+                        const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=15m&limit=25`);
+                        const kl = await r.json();
+                        if (!Array.isArray(kl) || kl.length < 15) {
+                            throw new Error("Sin velas suficientes");
+                        }
+                        const closes = kl.map((c) => parseFloat(c[4]));
+                        const opens = kl.map((c) => parseFloat(c[1]));
+                        const curPrice = closes[closes.length - 1];
+                        const kE = 2 / 21;
+                        let ema20 = closes[0];
+                        for (let i = 1; i < closes.length; i++) {
+                            ema20 = closes[i] * kE + ema20 * (1 - kE);
+                        }
+                        let gains = 0, losses = 0;
+                        for (let i = closes.length - 14; i < closes.length; i++) {
+                            const d = closes[i] - closes[i - 1];
+                            if (d > 0)
+                                gains += d;
+                            else
+                                losses -= d;
+                        }
+                        const rsi15m = 100 - 100 / (1 + gains / (losses || 1e-9));
+                        const last = kl[kl.length - 1];
+                        const prev = kl[kl.length - 2];
+                        const totV = parseFloat(last[7] || "0") + parseFloat(prev[7] || "0");
+                        const buyV = parseFloat(last[10] || "0") + parseFloat(prev[10] || "0");
+                        const cvd = totV > 0 ? (buyV / totV) * 100 : 50;
+                        const last2Red = closes[closes.length - 1] < opens[opens.length - 1] && closes[closes.length - 2] < opens[opens.length - 2];
+                        const last2Green = closes[closes.length - 1] > opens[opens.length - 1] && closes[closes.length - 2] > opens[opens.length - 2];
+                        let direction = "NEUTRAL";
+                        let headline = "🟠 LATERAL / INDECISO";
+                        let detail = `Precio cerca de EMA20 15m · RSI ${rsi15m.toFixed(1)} · Compras CVD ${cvd.toFixed(0)}%. Espera confirmación clara antes de comprar.`;
+                        if ((curPrice < ema20 && cvd < 49) || (last2Red && cvd < 48)) {
+                            direction = "FALLING";
+                            headline = "🔴 ADVERTENCIA: LA MONEDA SIGUE CAYENDO";
+                            detail = `Debajo de EMA20 15m ($${ema20.toFixed(ema20 < 1 ? 4 : 2)}) · Ventas dominando (CVD ${cvd.toFixed(0)}%) · RSI ${rsi15m.toFixed(1)}. Riesgo alto de seguir bajando si compras ahora.`;
+                        }
+                        else if ((curPrice > ema20 && cvd >= 53) || (last2Green && cvd >= 55)) {
+                            direction = "RISING";
+                            headline = "🟢 SEÑAL POSITIVA: LA MONEDA ESTÁ SUBIENDO / REBOTANDO";
+                            detail = `Impulso comprador activo (CVD ${cvd.toFixed(0)}%) · RSI ${rsi15m.toFixed(1)} · ${last2Green ? "2 velas 15m verdes" : "encima de EMA20 15m"}. Mejor momento para recomprar.`;
+                        }
+                        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+                        res.end(JSON.stringify({
+                            symbol: sym,
+                            direction,
+                            headline,
+                            detail,
+                            curPrice,
+                            ema20,
+                            rsi15m: Number(rsi15m.toFixed(1)),
+                            cvd: Number(cvd.toFixed(0)),
                         }));
                     }
                     catch (e) {
