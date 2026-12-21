@@ -2410,18 +2410,26 @@ export class TrailingMasterBot {
       this.savePendingOpportunity();
 
       if (this.controls.autoPilot && !opp.manualOnly) {
-        console.log(`⚡ [AUTO-PILOTO] Tiempo de 3 min agotado. Ejecutando automáticamente ${opp.strategyName} en ${opp.symbol}...`);
-        await this.notifier.send(
-          `⚡ <b>[AUTO-PILOTO: DECISIÓN INTELIGENTE EJECUTADA]</b> 🤖\n\n` +
-          `⏱️ Tiempo de espera agotado sin respuesta.\n` +
-          `🚀 <b>Acción:</b> Ejecutando compra para no perder la ventana de rebote:\n` +
-          `• <b>Moneda:</b> ${opp.symbol}\n` +
-          `• <b>Estrategia:</b> ${opp.strategyName}\n` +
-          `• <b>Monto:</b> ${opp.amount.toFixed(2)} USDT\n\n` +
-          `📊 <b>Criterio Técnico Evaluado:</b> ${opp.reason}\n` +
-          `🧠 <b>¿Por qué tomó esta decisión?:</b> Los datos confirmaron absorción de venta y giro hacia arriba en soporte. La compra se ejecuta en el suelo para cazar el impulso (+0.8% a +3.5%) sin dejar pasar la oportunidad.`
-        );
-        await this.executeOpportunity(opp);
+        if (opp.strategy === "smart_dca") {
+          console.log(`🛡️ [AUTO-PILOTO BLOQUEADO EN DCA] ${opp.symbol}: Smart DCA requiere aprobación manual para no mezclar bolsas sin permiso.`);
+          await this.notifier.send(`⌛ <i>Tiempo agotado para DCA en <b>${opp.symbol}</b>. Descartado (no se promedia automáticamente sin tu /aprobar).</i>`);
+        } else {
+          // 🛡️🛡️ SEGURO DOBLE OBLIGATORIO: Auto-Piloto JAMÁS compra directo; siempre asegura primero en Seguro Doble
+          console.log(`🛡️ [AUTO-PILOTO → SEGURO DOBLE] ${opp.symbol}: Asegurando en captura virtual (sin compra directa) para esperar caída real...`);
+          await this.registerShadowCapture(
+            opp.symbol,
+            opp.curPrice,
+            opp.amount,
+            `🛡️ Auto-Piloto Seguro Doble (${opp.strategyName})`,
+            opp.strategy
+          );
+          await this.notifier.send(
+            `🛡️ <b>[AUTO-PILOTO: ASEGURADA EN SEGURO DOBLE]</b>\n\n` +
+            `• <b>Moneda:</b> <b>${opp.symbol}</b> a $${fmtPrice(opp.curPrice)}\n` +
+            `• <b>Monto reservado:</b> $${opp.amount.toFixed(2)} USDT\n\n` +
+            `🔒 <i>NO se compró directo. Primero quedó asegurada para esperar caída real (-3%) o rebote inteligente.</i>`
+          );
+        }
       } else {
         console.log(`⌛ [MODO MANUAL] Tiempo agotado. Oportunidad en ${opp.symbol} descartada.`);
         await this.notifier.send(`⌛ <i>Tiempo de espera agotado. Oportunidad sugerida en ${opp.symbol} descartada sin ejecutar compra.</i>`);
@@ -3119,50 +3127,11 @@ export class TrailingMasterBot {
           changed = true;
         }
 
-        // Si nunca dio el descuento y subió:
-        // - Entre +1.2% y +2.8%: Seguro Anti-Cuchillo (Ruptura Alcista Confirmada: Precio > EMA20 15m + 2 velas 15m verdes + CVD >= 58% + BTC CVD >= 54%)
-        // - Si pasa de +3.0% sin confirmar, descartar para no perseguir caro
+        // 🛡️ REGLA ESTRICTA DE SEGURO DOBLE: JAMÁS comprar hacia arriba sin descuento real.
+        // Si nunca dio la caída esperada y subió >= +3.0% desde la captura, descartar para no perseguir caro.
         const changeFromCapturePct = ((curPrice - cap.capturePrice) / cap.capturePrice) * 100;
-        if (!cap.dropReached && changeFromCapturePct >= 1.2 && changeFromCapturePct <= 2.8 && botSpendableUsdt >= this.minUsdtToTrade) {
-          const totVol = parseFloat(last[7] || "0") + parseFloat(prev[7] || "0");
-          const buyVol = parseFloat(last[10] || "0") + parseFloat(prev[10] || "0");
-          const cvd = totVol > 0 ? (buyVol / totVol) * 100 : 50;
-          if (cvd >= 58 && btcCvd >= 54 && curPrice > openLast) {
-            try {
-              const k15 = await this.client.klines(sym, "15m", { limit: 25 });
-              const closes15 = k15.data.map((c: any) => parseFloat(c[4]));
-              const opens15 = k15.data.map((c: any) => parseFloat(c[1]));
-              const ema20_15 = closes15.slice(-20).reduce((a: number, b: number) => a + b, 0) / Math.min(20, closes15.length);
-              const twoGreen15 = closes15[closes15.length - 1] > opens15[opens15.length - 1] && closes15[closes15.length - 2] > opens15[opens15.length - 2];
-              if (curPrice > ema20_15 && twoGreen15) {
-                const amountToBuy = Math.min(cap.amountUsdt || botSpendableUsdt, botSpendableUsdt);
-                if (amountToBuy >= this.minUsdtToTrade) {
-                  console.log(`🚀🛡️ [RUPTURA CONFIRMADA ANTI-CUCHILLO: ${sym}] Subió +${changeFromCapturePct.toFixed(2)}% > EMA20 15m + 2 velas 15m verdes + CVD ${cvd.toFixed(0)}%. Comprando $${amountToBuy.toFixed(2)} USDT!`);
-                  const ok = await this.executeSmartBuy(
-                    sym,
-                    amountToBuy,
-                    `🚀 Ruptura Alcista Confirmada (+${changeFromCapturePct.toFixed(1)}% s/captura)`,
-                    cap.strategy || "trailing_rebound",
-                    cap.meta
-                  );
-                  if (ok) {
-                    delete captures[sym];
-                    this.saveStrategyControls();
-                    await this.notifier.send(
-                      `🚀🛡️ <b>[COMPRA EN RUPTURA CONFIRMADA ANTI-CUCHILLO]</b>\n\n` +
-                      `• <b>Moneda:</b> <b>${sym}</b> a $${fmtPrice(curPrice)} (+${changeFromCapturePct.toFixed(2)}% sobre captura)\n` +
-                      `• 📊 <b>Confirmación triple:</b> Precio > EMA20 (15m) + 2 velas 15m verdes + CVD ${cvd.toFixed(0)}% (BTC ${btcCvd.toFixed(0)}%)\n` +
-                      `• 💵 <b>Inversión:</b> $${amountToBuy.toFixed(2)} USDT (Breakeven automático al +1.5%)`
-                    );
-                    return true;
-                  }
-                }
-              }
-            } catch {}
-          }
-        }
         if (!cap.dropReached && changeFromCapturePct >= 3.0) {
-          console.log(`📸❌ [CAPTURA EXPIRADA: ${sym}] Subió +${changeFromCapturePct.toFixed(2)}% sin dar descuento ni ruptura limpia. Descartada.`);
+          console.log(`📸❌ [CAPTURA EXPIRADA: ${sym}] Subió +${changeFromCapturePct.toFixed(2)}% sin dar descuento. Descartada para no comprar caro.`);
           delete captures[sym];
           changed = true;
           continue;
