@@ -6260,31 +6260,32 @@
       });
     }
 
-    // 3. Barra de Navegación Inferior Fija sincronizada con las pestañas principales
-    const mobNav = document.getElementById("mobile-bottom-nav");
-    if (mobNav) {
-      const syncMobActive = (tabId) => {
-        mobNav.querySelectorAll(".mob-nav-btn").forEach((b) => {
-          b.classList.toggle("active", b.dataset.mobTab === tabId);
-        });
-      };
-      mobNav.addEventListener("click", (e) => {
-        const btn = e.target.closest(".mob-nav-btn");
-        if (!btn) return;
-        const tabId = btn.dataset.mobTab;
-        if (!tabId) return;
-        const mainBtn = document.querySelector(`.main-tab-btn[data-tab="${tabId}"]`);
-        if (mainBtn) mainBtn.click();
-        syncMobActive(tabId);
-        window.scrollTo({ top: 0, behavior: "smooth" });
+    // 3. Barra de Navegación Inferior Fija (delegación global para funcionar siempre en móvil)
+    const syncMobActive = (tabId) => {
+      document.querySelectorAll("#mobile-bottom-nav .mob-nav-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.mobTab === tabId);
       });
-      document.querySelectorAll(".main-tab-btn").forEach((b) => {
-        b.addEventListener("click", () => {
-          const t = b.getAttribute("data-tab");
-          if (t) syncMobActive(t);
-        });
+    };
+    document.addEventListener("click", (e) => {
+      const btn = e.target.closest("#mobile-bottom-nav .mob-nav-btn");
+      if (!btn) return;
+      const tabId = btn.dataset.mobTab;
+      if (!tabId) return;
+      const mainBtn = document.querySelector(`.main-tab-btn[data-tab="${tabId}"]`);
+      if (mainBtn) {
+        mainBtn.click();
+      } else {
+        document.querySelectorAll(".tab-content").forEach((p) => p.classList.toggle("active", p.id === tabId));
+      }
+      syncMobActive(tabId);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+    document.querySelectorAll(".main-tab-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        const t = b.getAttribute("data-tab");
+        if (t) syncMobActive(t);
       });
-    }
+    });
   }
 
   initFloatingPipWidget();

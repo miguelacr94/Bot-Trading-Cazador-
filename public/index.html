@@ -5584,7 +5584,33 @@
 
   </div>
 
-  <script src="/app.js?v=20261215_saved_prefs"></script>
+  <!-- 📱 BARRA DE NAVEGACIÓN INFERIOR FIJA (ESTILO APP BINANCE / BYBIT / TRADINGVIEW) -->
+  <nav id="mobile-bottom-nav" aria-label="Navegación móvil">
+    <button type="button" class="mob-nav-btn active" data-mob-tab="tab-spot">
+      <span class="mob-nav-ico">🏹</span>
+      <span>Spot</span>
+      <span class="mob-nav-dot" id="mob-spot-dot"></span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-tab="tab-futures">
+      <span class="mob-nav-ico">⚡</span>
+      <span>Futuros</span>
+      <span class="mob-nav-dot" id="mob-fut-dot" style="background:#a78bfa; color:#fff;"></span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-tab="tab-ranges">
+      <span class="mob-nav-ico">📐</span>
+      <span>Rangos</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-tab="tab-strategies">
+      <span class="mob-nav-ico">⚙️</span>
+      <span>Bot</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-tab="tab-analysis">
+      <span class="mob-nav-ico">📊</span>
+      <span>Análisis</span>
+    </button>
+  </nav>
+
+  <script src="/app.js?v=20261221_mob_app"></script>
   <script src="/practice-simulator.js?v=20261107_edu"></script>
 <!-- MODAL DE TRANSFERENCIA DE SALDO (BOT <-> MANUAL) -->
   <div id="wallet-transfer-modal" style="display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(6px); z-index: 99999; align-items: center; justify-content: center; padding: 20px;">
@@ -5715,31 +5741,5 @@
       </div>
     </div>
   </div>
-
-  <!-- 📱 BARRA DE NAVEGACIÓN INFERIOR FIJA (ESTILO APP BINANCE / BYBIT / TRADINGVIEW) -->
-  <nav id="mobile-bottom-nav" aria-label="Navegación móvil">
-    <button type="button" class="mob-nav-btn active" data-mob-tab="tab-spot">
-      <span class="mob-nav-ico">🏹</span>
-      <span>Spot</span>
-      <span class="mob-nav-dot" id="mob-spot-dot"></span>
-    </button>
-    <button type="button" class="mob-nav-btn" data-mob-tab="tab-futures">
-      <span class="mob-nav-ico">⚡</span>
-      <span>Futuros</span>
-      <span class="mob-nav-dot" id="mob-fut-dot" style="background:#a78bfa; color:#fff;"></span>
-    </button>
-    <button type="button" class="mob-nav-btn" data-mob-tab="tab-ranges">
-      <span class="mob-nav-ico">📐</span>
-      <span>Rangos</span>
-    </button>
-    <button type="button" class="mob-nav-btn" data-mob-tab="tab-strategies">
-      <span class="mob-nav-ico">⚙️</span>
-      <span>Bot</span>
-    </button>
-    <button type="button" class="mob-nav-btn" data-mob-tab="tab-analysis">
-      <span class="mob-nav-ico">📊</span>
-      <span>Análisis</span>
-    </button>
-  </nav>
 </body>
 </html>
