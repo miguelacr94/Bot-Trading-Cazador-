@@ -3478,57 +3478,15 @@ export class TrailingMasterBot {
         return false;
       }
 
-      console.log(`🤖 [CENTINELA ALPHA] Oportunidad detectada en ${bestAsset.symbol}: ${bestAsset.reason}`);
-      const buyStr = (budgetUsdt - 0.15).toFixed(2);
-      const buyRes = await this.client.newOrder(bestAsset.symbol, "BUY", "MARKET", {
-        quoteOrderQty: buyStr,
-        newOrderRespType: "FULL",
-        recvWindow: 60000
-      });
-
-      const asset = bestAsset.symbol.replace("USDT", "");
-      const spent = parseFloat(buyRes.data.cummulativeQuoteQty);
-      const grossQty = parseFloat(buyRes.data.executedQty);
-      let feeInBase = 0;
-      for (const f of buyRes.data.fills || []) {
-        if (f.commissionAsset === asset) feeInBase += parseFloat(f.commission);
-      }
-      const netQty = grossQty - feeInBase;
-      const buyPrice = spent / netQty;
-
-      const posId = `${bestAsset.symbol}_alpha_${Date.now()}`;
-      this.activeTrailingPositions.set(posId, {
-        id: posId,
-        symbol: bestAsset.symbol,
-        buyPrice,
-        qty: netQty,
-        investedUsdt: spent,
-        highestPrice: buyPrice,
-        activated: false,
-        buyTime: Date.now(),
-        strategy: "centinela_alpha",
-        customCallbackPct: bestAsset.callback,
-        customMinGainPct: 0.85,
-        customTimeframe: bestAsset.tf
-      });
-      this.saveTrailingPositions();
-
-      const targetGain = (buyPrice * 1.008).toFixed(4);
-      const rec = this.controls.recoveryTracker || { targetUsdt: 100.00, recoveredUsdt: 0, tradesCount: 0 };
-
-      const msg = `🤖 <b>[CENTINELA ALPHA: ENTRADA DE RECUPERACIÓN]</b> 🎯\n\n` +
-        `• <b>Moneda seleccionada:</b> <b>${bestAsset.symbol}</b>\n` +
-        `• 💵 <b>Inversión autónoma:</b> ${spent.toFixed(2)} USDT (20% del portafolio)\n` +
-        `• ⏱️ <b>Marco de velas:</b> ${bestAsset.tf.toUpperCase()}\n` +
-        `• 🎯 <b>Entrada:</b> ${fmtPrice(buyPrice)} | <b>Meta mínima (+0.8%):</b> ${targetGain}\n` +
-        `• 📊 <b>Fundamento del Centinela:</b> <i>${bestAsset.reason}</i>\n\n` +
-        `🛡️ <b>Misión de Recuperación:</b>\n` +
-        `• Meta fijada: <b>${rec.targetUsdt.toFixed(2)} USDT</b>\n` +
-        `• Recuperado hasta ahora: <b>+${rec.recoveredUsdt.toFixed(2)} USDT</b>\n\n` +
-        `🔒 <i>Sin Stop-Loss: Spot puro con cero riesgo de venta en pérdidas.</i>`;
-
-      await this.notifier.send(msg);
-      console.log(msg.replace(/<[^>]*>/g, ""));
+      // 🛡️🛡️ SEGURO DOBLE OBLIGATORIO: Centinela Alpha JAMÁS compra directo; primero asegura en Seguro Doble y espera caída real
+      console.log(`🤖🛡️ [CENTINELA ALPHA → SEGURO DOBLE] ${bestAsset.symbol}: Asegurando $${budgetUsdt.toFixed(2)} USDT a $${fmtPrice(bestAsset.curPrice)} (${bestAsset.reason})`);
+      await this.registerShadowCapture(
+        bestAsset.symbol,
+        bestAsset.curPrice,
+        budgetUsdt,
+        `🛡️ Centinela Alpha (${bestAsset.reason})`,
+        "trailing_rebound"
+      );
       return true;
     } catch(e: any) {
       console.error("Error en Centinela Alpha:", e.message);
