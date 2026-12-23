@@ -139,6 +139,7 @@ export class DashboardServer {
   private cachedDisabledBuySymbols: string[] = [];
   private cachedShadowCaptures: Record<string, any> = {};
   private cachedLossRecoveryMemory: Record<string, any> = {};
+  private cachedMaxSpotBuyUsdt: number = 45;
   private cachedHotFuturesCoins: { ts: number; list: any[] } = {
     ts: 0,
     list: [],
@@ -1640,6 +1641,7 @@ export class DashboardServer {
       })(),
       macroNewsState: this.cachedMacroNewsState || null,
       disabledBuySymbols: this.cachedDisabledBuySymbols || [],
+      maxSpotBuyUsdt: this.cachedMaxSpotBuyUsdt || 45,
       shadowCaptures: Object.values(this.cachedShadowCaptures || {}),
       lossRecoveryMemory: Object.values(this.cachedLossRecoveryMemory || {}).map((m: any) => {
         const curP = this.prices[m.symbol] || m.exitPrice || 0;
@@ -1979,6 +1981,12 @@ export class DashboardServer {
         if (Array.isArray(controls.strategySettings.disabledBuySymbols)) {
           this.cachedDisabledBuySymbols =
             controls.strategySettings.disabledBuySymbols;
+        }
+        if (
+          typeof controls.strategySettings.maxSpotBuyUsdt === "number" &&
+          controls.strategySettings.maxSpotBuyUsdt >= 12
+        ) {
+          this.cachedMaxSpotBuyUsdt = controls.strategySettings.maxSpotBuyUsdt;
         }
         if (
           controls.strategySettings.shadowCaptures &&
@@ -4945,6 +4953,31 @@ export class DashboardServer {
             res.end(JSON.stringify({ error: e.message }));
           }
         })();
+        return;
+      }
+
+      if (
+        parsedUrl.pathname === "/api/spot/max-buy" &&
+        req.method === "POST"
+      ) {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", async () => {
+          try {
+            const data = JSON.parse(body || "{}");
+            const val = Math.max(12, Math.min(500, Number(parseFloat(data.maxSpotBuyUsdt || "45").toFixed(2)) || 45));
+            const controls = await this.loadControls();
+            if (!controls.strategySettings) controls.strategySettings = {};
+            controls.strategySettings.maxSpotBuyUsdt = val;
+            this.cachedMaxSpotBuyUsdt = val;
+            await this.saveControls(controls);
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ success: true, maxSpotBuyUsdt: val }));
+          } catch (e: any) {
+            res.writeHead(500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ success: false, error: e.message }));
+          }
+        });
         return;
       }
 

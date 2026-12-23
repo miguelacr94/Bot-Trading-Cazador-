@@ -2764,18 +2764,49 @@ export class TrailingMasterBot {
                     const totVol = parseFloat(last[7] || "0") + parseFloat(prev[7] || "0");
                     const buyVol = parseFloat(last[10] || "0") + parseFloat(prev[10] || "0");
                     const cvd = totVol > 0 ? (buyVol / totVol) * 100 : 50;
-                    // 🛡️🛡️ SEGURO DOBLE DINÁMICO:
+                    // 🛡️🛡️ SEGURO DOBLE DINÁMICO + CONFIRMACIÓN 15M ANTI-FALSO REBOTE:
                     // Seguro 1: Rebote dinámico >= requiredBouncePct desde el piso de captura
                     // Seguro 2: 2 velas 5m verdes seguidas + CVD >= 56% + BTC CVD >= 50%
+                    // Seguro 3 (15m): Vela actual de 15m verde O mecha inferior de rechazo >= 30%
                     if (bounceFromLowPct >= cap.requiredBouncePct && twoGreenCandles && cvd >= 56 && btcCvd >= 50) {
-                        const amountToBuy = Math.min(cap.amountUsdt || botSpendableUsdt, botSpendableUsdt);
+                        let confirm15mOk = true;
+                        try {
+                            const k15Conf = await this.client.klines(sym, "15m", { limit: 2 });
+                            const c15 = k15Conf.data[k15Conf.data.length - 1];
+                            if (c15) {
+                                const o15 = parseFloat(c15[1]);
+                                const h15 = parseFloat(c15[2]);
+                                const l15 = parseFloat(c15[3]);
+                                const cl15 = parseFloat(c15[4]);
+                                const rng15 = Math.max(h15 - l15, 1e-12);
+                                const lowerWick15Pct = ((Math.min(o15, cl15) - l15) / rng15) * 100;
+                                confirm15mOk = cl15 >= o15 || lowerWick15Pct >= 30;
+                            }
+                        }
+                        catch { }
+                        if (!confirm15mOk) {
+                            continue; // Espera a que la vela 15m confirme verde o mecha inferior de rechazo (evita rebotes falsos de 10 min)
+                        }
+                        // 💵 Tope máximo por compra configurable (default $45 USDT) + límite 50% para Memes (PEPE/DOGE/BONK/WIF/SHIB)
+                        const rawMaxBuy = Number(this.controls.strategySettings?.maxSpotBuyUsdt || 45);
+                        const maxSpotBuy = Math.max(this.minUsdtToTrade, Math.min(500, Number.isFinite(rawMaxBuy) ? rawMaxBuy : 45));
+                        const isMemeCap = this.memeWatchlist.includes(sym) ||
+                            sym.includes("PEPE") ||
+                            sym.includes("DOGE") ||
+                            sym.includes("BONK") ||
+                            sym.includes("WIF") ||
+                            sym.includes("SHIB");
+                        const effectiveMaxForSym = isMemeCap
+                            ? Math.max(this.minUsdtToTrade, Number((maxSpotBuy * 0.5).toFixed(2)))
+                            : maxSpotBuy;
+                        const amountToBuy = Math.min(cap.amountUsdt || botSpendableUsdt, botSpendableUsdt, effectiveMaxForSym);
                         if (amountToBuy < this.minUsdtToTrade)
                             continue;
                         const savingsPct = Math.abs(changeFromCapturePct);
                         const triggerLabel = smartEarlyBounce
                             ? `🧠 Seguro Doble Rebote Inteligente (${changeFromCapturePct.toFixed(1)}% descuento)`
                             : `🛡️ Seguro Doble Post-Captura (${changeFromCapturePct.toFixed(1)}% descuento)`;
-                        console.log(`🛡️🛡️🚀 [SEGURO DOBLE CONFIRMADO: ${sym}] Comprando $${amountToBuy.toFixed(2)} USDT a $${fmtPrice(curPrice)} (${changeFromCapturePct.toFixed(2)}% mejor que captura $${fmtPrice(cap.capturePrice)} | Rebote +${bounceFromLowPct.toFixed(2)}% | CVD ${cvd.toFixed(0)}%)`);
+                        console.log(`🛡️🛡️🚀 [SEGURO DOBLE 15M CONFIRMADO: ${sym}] Comprando $${amountToBuy.toFixed(2)} USDT (tope $${effectiveMaxForSym}${isMemeCap ? " Meme 50%" : ""}) a $${fmtPrice(curPrice)} (${changeFromCapturePct.toFixed(2)}% mejor que captura $${fmtPrice(cap.capturePrice)} | Rebote +${bounceFromLowPct.toFixed(2)}% | CVD ${cvd.toFixed(0)}%)`);
                         const ok = await this.executeSmartBuy(sym, amountToBuy, triggerLabel, cap.strategy || "trailing_rebound", cap.meta);
                         if (ok) {
                             delete captures[sym];

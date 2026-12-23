@@ -3425,6 +3425,10 @@
 
       safeRender("positions", () => renderPositions(d.positions));
       safeRender("coinBuyToggles", () => renderCoinBuyToggles(d));
+      const maxBuyEl = document.getElementById("spot-max-buy-input");
+      if (maxBuyEl && document.activeElement !== maxBuyEl && typeof d.maxSpotBuyUsdt === "number") {
+        maxBuyEl.value = String(d.maxSpotBuyUsdt);
+      }
       safeRender("shadowCaptures", () => renderShadowCaptures(d));
       safeRender("lossRecoveryMemory", () => renderLossRecoveryMemory(d));
       safeRender("fridayBenchmark", () => renderFridayBenchmark(d.fridayBenchmark));
@@ -6286,6 +6290,29 @@
         if (t) syncMobActive(t);
       });
     });
+    // 4. Guardar Tope Máximo por compra Spot ($45 default, editable hasta $500)
+    const btnMaxBuy = document.getElementById("btn-save-spot-max-buy");
+    if (btnMaxBuy) {
+      btnMaxBuy.addEventListener("click", async () => {
+        const inp = document.getElementById("spot-max-buy-input");
+        const val = parseFloat(inp?.value || "45");
+        if (!Number.isFinite(val) || val < 12) return;
+        btnMaxBuy.disabled = true;
+        try {
+          const r = await fetch("/api/spot/max-buy", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ maxSpotBuyUsdt: val }),
+          });
+          const d = await r.json();
+          if (r.ok && d.success && typeof showToast === "function") {
+            showToast(`✅ Tope Spot guardado: $${d.maxSpotBuyUsdt} USDT (Memes máx $${(d.maxSpotBuyUsdt * 0.5).toFixed(0)})`);
+          }
+        } catch {} finally {
+          btnMaxBuy.disabled = false;
+        }
+      });
+    }
   }
 
   initFloatingPipWidget();

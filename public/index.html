@@ -3536,6 +3536,17 @@
           <span id="coin-toggles-count" style="font-size:11px; font-weight:700; color:#93c5fd; background:rgba(59,130,246,0.15); padding:3px 9px; border-radius:6px;">Cargando…</span>
         </div>
         <div id="coin-buy-toggles-list" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
+        <div style="margin-top:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.08); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+          <div style="font-size:11.5px; color:#cbd5e1;">
+            💵 <b>Tope máx. por compra Spot:</b>
+            <span style="color:#94a3b8; font-size:10.5px;">(Memes PEPE/DOGE usan máx. 50% de este tope)</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <input type="number" id="spot-max-buy-input" value="45" min="12" max="500" step="5" style="width:74px; background:#090d16; border:1px solid rgba(52,211,153,0.45); color:#34d399; font-weight:800; padding:5px 7px; border-radius:7px; font-size:12.5px; text-align:center;">
+            <span style="font-size:11px; color:#94a3b8; font-weight:700;">USDT</span>
+            <button type="button" id="btn-save-spot-max-buy" style="background:linear-gradient(135deg,#10b981,#059669); color:#fff; border:none; border-radius:7px; padding:5px 10px; font-size:11px; font-weight:800; cursor:pointer;">Guardar</button>
+          </div>
+        </div>
       </div>
 
       <!-- 📸 CAPTURAS VIRTUALES ACTIVAS (SEGURO DOBLE DINÁMICO) — SIEMPRE VISIBLE -->
@@ -5610,7 +5621,7 @@
     </button>
   </nav>
 
-  <script src="/app.js?v=20261221_mob_app"></script>
+  <script src="/app.js?v=20261223_maxbuy"></script>
   <script src="/practice-simulator.js?v=20261107_edu"></script>
 <!-- MODAL DE TRANSFERENCIA DE SALDO (BOT <-> MANUAL) -->
   <div id="wallet-transfer-modal" style="display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(6px); z-index: 99999; align-items: center; justify-content: center; padding: 20px;">
