@@ -451,12 +451,12 @@ export class TrailingMasterBot {
                 reason: "⏸️ VEDA DE VIERNES (Vie 02:00 PM - Sáb 00:30 AM COT): Esperando el suelo de la madrugada del sábado (00:30 AM)."
             };
         }
-        // 2. Trampa Matutina Wall Street (09:00 AM - 11:30 AM COT; Jueves 09:00 - 10:15 AM COT)
-        const morningPauseEnd = dayStr === "Thu" ? 10.25 : 11.5;
+        // 2. Trampa Matutina Wall Street (09:00 AM - 10:30 AM COT; Jueves 09:00 - 10:15 AM COT — alineado con Seguro Doble)
+        const morningPauseEnd = dayStr === "Thu" ? 10.25 : 10.5;
         if (isWeekday && timeDec >= 9.0 && timeDec < morningPauseEnd) {
             return {
                 paused: true,
-                reason: "⏸️ PAUSA DRENAJE MATUTINO NY (09:00 - 11:30 AM COT): Esperando piso de mediodía (11:30 AM)."
+                reason: "⏸️ PAUSA DRENAJE MATUTINO NY (09:00 - 10:30 AM COT): Esperando fin de barrida de apertura (10:30 AM)."
             };
         }
         // 3. Liquidación Cierre Wall Street (16:15 - 18:15 COT, Lunes a Jueves)
