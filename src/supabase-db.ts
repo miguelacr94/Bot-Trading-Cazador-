@@ -24,6 +24,37 @@ export class SupabaseDbService {
   private client: SupabaseClient | null = null;
   private isConnected = false;
 
+  // --- OPTIMIZACIÓN EGRESS/LOGS: Caché en RAM, deduplicación/throttling y Circuit Breaker 402/429 ---
+  private circuitOpenUntilMs = 0;
+  private readonly CIRCUIT_COOLDOWN_MS = 15 * 60 * 1000; // 15 min pausa ante 402/429
+
+  private controlsCache: { data: any; ts: number } | null = null;
+  private readonly CONTROLS_TTL_MS = 5 * 60 * 1000; // 5 min caché lectura
+
+  private positionsCache: { data: Map<string, any>; ts: number } | null = null;
+  private readonly POSITIONS_TTL_MS = 2 * 60 * 1000; // 2 min caché lectura
+
+  private closedTradesCache: { data: any[]; ts: number; limit: number } | null = null;
+  private readonly CLOSED_TRADES_TTL_MS = 15 * 60 * 1000; // 15 min caché lectura
+
+  private lastSavedControlsHash = "";
+  private lastControlsWriteMs = 0;
+  private pendingControlsSave: any | null = null;
+  private pendingControlsTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly CONTROLS_WRITE_MIN_INTERVAL_MS = 45 * 1000; // Máx 1 escritura de controles cada 45s (salvo immediate)
+
+  private lastSavedPosHash = new Map<string, string>();
+  private lastPosWriteMs = new Map<string, number>();
+  private pendingPosSaves = new Map<string, any>();
+  private pendingPosTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly POS_WRITE_MIN_INTERVAL_MS = 60 * 1000; // Máx 1 update de pico trailing cada 60s
+
+  private lastSavedFuturesSimHash = "";
+  private lastFuturesSimWriteMs = 0;
+  private pendingFuturesSimSnap: { state: any; positions: any[]; trades: any[] } | null = null;
+  private pendingFuturesSimTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly FUTURES_SIM_WRITE_MIN_INTERVAL_MS = 60 * 1000;
+
   constructor() {
     this.init();
   }
@@ -44,7 +75,34 @@ export class SupabaseDbService {
     }
   }
 
+  private isCircuitOpen(): boolean {
+    return Date.now() < this.circuitOpenUntilMs;
+  }
+
+  private tripCircuitIfQuotaError(error: any): boolean {
+    if (!error) return false;
+    const msg = `${error.status || ""} ${error.code || ""} ${error.message || ""} ${error.details || ""}`.toLowerCase();
+    if (
+      msg.includes("402") ||
+      msg.includes("payment required") ||
+      msg.includes("egress") ||
+      msg.includes("exceeded") ||
+      msg.includes("429") ||
+      msg.includes("too many requests") ||
+      msg.includes("quota")
+    ) {
+      const wasClosed = !this.isCircuitOpen();
+      this.circuitOpenUntilMs = Date.now() + this.CIRCUIT_COOLDOWN_MS;
+      if (wasClosed) {
+        console.warn("⚠️ [SUPABASE CIRCUIT BREAKER] Cuota/402/429 detectada. Pausando peticiones a Supabase por 15 min; operando en disco local.");
+      }
+      return true;
+    }
+    return false;
+  }
+
   isAvailable(): boolean {
+    if (this.isCircuitOpen()) return false;
     if (!this.isConnected || !this.client) {
       this.init();
     }
@@ -56,8 +114,13 @@ export class SupabaseDbService {
   }
 
   // --- CONTROLES DE ESTRATEGIA (Reemplazo de .strategy-controls.json) ---
-  async loadStrategyControls(): Promise<any | null> {
-    if (!this.client) return null;
+  async loadStrategyControls(forceRefresh = false): Promise<any | null> {
+    if (!forceRefresh && this.controlsCache && Date.now() - this.controlsCache.ts < this.CONTROLS_TTL_MS) {
+      return this.controlsCache.data;
+    }
+    if (!this.client || this.isCircuitOpen()) {
+      return this.controlsCache?.data || null;
+    }
     try {
       const { data, error } = await this.client
         .from("strategy_controls")
@@ -66,10 +129,10 @@ export class SupabaseDbService {
         .single();
 
       if (error) {
-        if (error.code !== "PGRST116") { // No rows found
+        if (!this.tripCircuitIfQuotaError(error) && error.code !== "PGRST116") { // No rows found
           console.error("Error al cargar strategy_controls desde Supabase:", error.message);
         }
-        return null;
+        return this.controlsCache?.data || null;
       }
       if (!data) return null;
 
@@ -81,7 +144,7 @@ export class SupabaseDbService {
         ? settings.memeWatchlist 
         : DEFAULT_MEME_WATCHLIST;
 
-      return {
+      const parsed = {
         strategies: data.strategies,
         autoPilot: settings.autoPilot ?? data.auto_pilot ?? true,
         approvalTimeoutSec: data.approval_timeout_sec ?? 180,
@@ -105,81 +168,126 @@ export class SupabaseDbService {
         memeWatchlist,
         updatedAt: data.updated_at ? new Date(data.updated_at).getTime() : Date.now()
       };
+      this.controlsCache = { data: parsed, ts: Date.now() };
+      return parsed;
     } catch (err: any) {
-      console.error("Excepción en loadStrategyControls:", err.message);
-      return null;
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error("Excepción en loadStrategyControls:", err.message);
+      }
+      return this.controlsCache?.data || null;
     }
   }
 
-  async saveStrategyControls(controls: any): Promise<boolean> {
-    if (!this.client) return false;
+  async saveStrategyControls(controls: any, opts?: { immediate?: boolean }): Promise<boolean> {
+    if (!controls) return false;
+    // Actualizar caché en RAM inmediatamente para que otros módulos locales lean el último valor sin ir a la red
+    this.controlsCache = { data: controls, ts: Date.now() };
+    if (!this.client || this.isCircuitOpen()) return false;
+
+    const coreWatchlist = controls.coreWatchlist || controls.strategySettings?.coreWatchlist || DEFAULT_CORE_WATCHLIST;
+    const memeWatchlist = controls.memeWatchlist || controls.strategySettings?.memeWatchlist || DEFAULT_MEME_WATCHLIST;
+
+    const strategySettingsPayload = {
+      ...(controls.strategySettings || {}),
+      maxPositions: controls.maxPositions ?? 7,
+      maxPerCoinPct: controls.maxPerCoinPct ?? 30.0,
+      autoPilot: controls.autoPilot !== false,
+      aiEnabled: controls.aiEnabled === true,
+      symbolTimeframes: controls.symbolTimeframes || controls.strategySettings?.symbolTimeframes || {},
+      symbolMinGains: controls.strategySettings?.symbolMinGains || {},
+      symbolContainmentSL: controls.strategySettings?.symbolContainmentSL || {},
+      lossRecoveryMemory: controls.strategySettings?.lossRecoveryMemory || {},
+      macroNewsState: controls.strategySettings?.macroNewsState || null,
+      crisisRecovery: controls.strategySettings?.crisisRecovery || null,
+      disabledBuySymbols: Array.isArray(controls.strategySettings?.disabledBuySymbols) ? controls.strategySettings.disabledBuySymbols : [],
+      shadowCaptures: controls.strategySettings?.shadowCaptures || {},
+      rejectedSuggestions: controls.rejectedSuggestions || controls.strategySettings?.rejectedSuggestions || {},
+      marketRanges: controls.marketRanges || controls.strategySettings?.marketRanges || {},
+      coreWatchlist,
+      memeWatchlist
+    };
+
+    const comparableRecord = {
+      strategies: controls.strategies,
+      allocations: controls.allocations,
+      base_allocations: controls.baseAllocations || controls.allocations,
+      strategy_settings: strategySettingsPayload,
+      suggestions: controls.suggestions,
+      trailing_callbacks: controls.trailingCallbacks,
+      recovery_tracker: controls.recoveryTracker,
+      stop_loss_enabled: false,
+      stop_loss_pct: controls.stopLossPct ?? 4.0,
+      timeframe: controls.timeframe ?? "1h",
+      cash_reserve_pct: controls.cashReservePct ?? 25.0
+    };
+
+    const hash = JSON.stringify(comparableRecord);
+    if (hash === this.lastSavedControlsHash) {
+      return true; // Sin cambios reales: ahorrar 1 request + egress + log
+    }
+
+    const now = Date.now();
+    if (!opts?.immediate && now - this.lastControlsWriteMs < this.CONTROLS_WRITE_MIN_INTERVAL_MS) {
+      this.pendingControlsSave = controls;
+      if (!this.pendingControlsTimer) {
+        const waitMs = Math.max(1000, this.CONTROLS_WRITE_MIN_INTERVAL_MS - (now - this.lastControlsWriteMs));
+        this.pendingControlsTimer = setTimeout(() => {
+          this.pendingControlsTimer = null;
+          const pending = this.pendingControlsSave;
+          this.pendingControlsSave = null;
+          if (pending) this.saveStrategyControls(pending, { immediate: true }).catch(() => {});
+        }, waitMs);
+      }
+      return true;
+    }
+
     try {
-      const coreWatchlist = controls.coreWatchlist || controls.strategySettings?.coreWatchlist || DEFAULT_CORE_WATCHLIST;
-      const memeWatchlist = controls.memeWatchlist || controls.strategySettings?.memeWatchlist || DEFAULT_MEME_WATCHLIST;
-
-      const strategySettingsPayload = {
-        ...(controls.strategySettings || {}),
-        maxPositions: controls.maxPositions ?? 7,
-        maxPerCoinPct: controls.maxPerCoinPct ?? 30.0,
-        autoPilot: controls.autoPilot !== false,
-        aiEnabled: controls.aiEnabled === true,
-        symbolTimeframes: controls.symbolTimeframes || controls.strategySettings?.symbolTimeframes || {},
-        symbolMinGains: controls.strategySettings?.symbolMinGains || {},
-        symbolContainmentSL: controls.strategySettings?.symbolContainmentSL || {},
-        lossRecoveryMemory: controls.strategySettings?.lossRecoveryMemory || {},
-        macroNewsState: controls.strategySettings?.macroNewsState || null,
-        crisisRecovery: controls.strategySettings?.crisisRecovery || null,
-        disabledBuySymbols: Array.isArray(controls.strategySettings?.disabledBuySymbols) ? controls.strategySettings.disabledBuySymbols : [],
-        shadowCaptures: controls.strategySettings?.shadowCaptures || {},
-        rejectedSuggestions: controls.rejectedSuggestions || controls.strategySettings?.rejectedSuggestions || {},
-        marketRanges: controls.marketRanges || controls.strategySettings?.marketRanges || {},
-        coreWatchlist,
-        memeWatchlist
-      };
-
       const record = {
         id: "current",
-        strategies: controls.strategies,
-        allocations: controls.allocations,
-        base_allocations: controls.baseAllocations || controls.allocations,
-        strategy_settings: strategySettingsPayload,
-        suggestions: controls.suggestions,
-        trailing_callbacks: controls.trailingCallbacks,
-        recovery_tracker: controls.recoveryTracker,
-        stop_loss_enabled: false, // Blindaje Spot: jamás habilitar stop-loss
-        stop_loss_pct: controls.stopLossPct ?? 4.0,
-        timeframe: controls.timeframe ?? "1h",
-        cash_reserve_pct: controls.cashReservePct ?? 25.0,
+        ...comparableRecord,
         updated_at: new Date().toISOString()
       };
 
+      this.lastControlsWriteMs = Date.now();
       const { error } = await this.client
         .from("strategy_controls")
         .upsert(record, { onConflict: "id" });
 
       if (error) {
-        console.error("Error guardando strategy_controls en Supabase:", error.message);
+        if (!this.tripCircuitIfQuotaError(error)) {
+          console.error("Error guardando strategy_controls en Supabase:", error.message);
+        }
         return false;
       }
+      this.lastSavedControlsHash = hash;
       return true;
     } catch (err: any) {
-      console.error("Excepción en saveStrategyControls:", err.message);
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error("Excepción en saveStrategyControls:", err.message);
+      }
       return false;
     }
   }
 
   // --- POSICIONES ACTIVAS SPOT (Reemplazo de .trailing-positions.json) ---
-  async loadActivePositions(): Promise<Map<string, any>> {
+  async loadActivePositions(forceRefresh = false): Promise<Map<string, any>> {
+    if (!forceRefresh && this.positionsCache && Date.now() - this.positionsCache.ts < this.POSITIONS_TTL_MS) {
+      return new Map(this.positionsCache.data);
+    }
     const map = new Map<string, any>();
-    if (!this.client) return map;
+    if (!this.client || this.isCircuitOpen()) {
+      return this.positionsCache ? new Map(this.positionsCache.data) : map;
+    }
     try {
       const { data, error } = await this.client
         .from("active_positions")
         .select("*");
 
       if (error) {
-        console.error("Error cargando active_positions desde Supabase:", error.message);
-        return map;
+        if (!this.tripCircuitIfQuotaError(error)) {
+          console.error("Error cargando active_positions desde Supabase:", error.message);
+        }
+        return this.positionsCache ? new Map(this.positionsCache.data) : map;
       }
 
       for (const row of data || []) {
@@ -205,61 +313,111 @@ export class SupabaseDbService {
         };
         map.set(row.symbol, item);
       }
+      this.positionsCache = { data: new Map(map), ts: Date.now() };
       return map;
     } catch (err: any) {
-      console.error("Excepción en loadActivePositions:", err.message);
-      return map;
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error("Excepción en loadActivePositions:", err.message);
+      }
+      return this.positionsCache ? new Map(this.positionsCache.data) : map;
     }
   }
 
-  async saveActivePosition(pos: any): Promise<boolean> {
-    if (!this.client) return false;
+  async saveActivePosition(pos: any, opts?: { immediate?: boolean }): Promise<boolean> {
+    const key = pos.lotId || pos.symbol;
+    if (this.positionsCache) {
+      this.positionsCache.data.set(key, { ...pos, lotId: key });
+      this.positionsCache.ts = Date.now();
+    }
+    if (!this.client || this.isCircuitOpen()) return false;
+
+    const comparable = {
+      symbol: key,
+      buy_price: Number(pos.buyPrice || 0),
+      qty: Number(pos.qty || 0),
+      invested_usdt: Number(pos.investedUsdt || 0),
+      highest_price: Number(pos.highestPrice || 0),
+      activated: pos.activated === true,
+      buy_time: pos.buyTime,
+      strategy: pos.strategy || "trailing_rebound",
+      custom_callback_pct: pos.customCallbackPct ?? null,
+      custom_timeframe: pos.customTimeframe ?? null,
+      partial_profit_taken: pos.partialProfitTaken === true
+    };
+    const hash = JSON.stringify(comparable);
+    if (this.lastSavedPosHash.get(key) === hash) {
+      return true; // Sin cambios reales: ahorrar request
+    }
+
+    const now = Date.now();
+    const lastWrite = this.lastPosWriteMs.get(key) || 0;
+    const isNewPosition = !this.lastSavedPosHash.has(key);
+    if (!opts?.immediate && !isNewPosition && now - lastWrite < this.POS_WRITE_MIN_INTERVAL_MS) {
+      this.pendingPosSaves.set(key, { ...pos, lotId: key });
+      if (!this.pendingPosTimer) {
+        this.pendingPosTimer = setTimeout(() => {
+          this.pendingPosTimer = null;
+          const batch = Array.from(this.pendingPosSaves.values());
+          this.pendingPosSaves.clear();
+          for (const item of batch) {
+            this.saveActivePosition(item, { immediate: true }).catch(() => {});
+          }
+        }, this.POS_WRITE_MIN_INTERVAL_MS);
+      }
+      return true;
+    }
+
     try {
-      const key = pos.lotId || pos.symbol;
       const row = {
-        symbol: key,
-        buy_price: pos.buyPrice,
-        qty: pos.qty,
-        invested_usdt: pos.investedUsdt,
-        highest_price: pos.highestPrice,
-        activated: pos.activated === true,
-        buy_time: pos.buyTime,
-        strategy: pos.strategy || "trailing_rebound",
-        custom_callback_pct: pos.customCallbackPct ?? null,
-        custom_timeframe: pos.customTimeframe ?? null,
-        partial_profit_taken: pos.partialProfitTaken === true,
+        ...comparable,
         updated_at: new Date().toISOString()
       };
 
+      this.lastPosWriteMs.set(key, Date.now());
       const { error } = await this.client
         .from("active_positions")
         .upsert(row, { onConflict: "symbol" });
 
       if (error) {
-        console.error(`Error guardando posición ${key} en Supabase:`, error.message);
+        if (!this.tripCircuitIfQuotaError(error)) {
+          console.error(`Error guardando posición ${key} en Supabase:`, error.message);
+        }
         return false;
       }
+      this.lastSavedPosHash.set(key, hash);
       return true;
     } catch (err: any) {
-      console.error(`Excepción en saveActivePosition (${pos.symbol}):`, err.message);
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error(`Excepción en saveActivePosition (${pos.symbol}):`, err.message);
+      }
       return false;
     }
   }
 
   async deleteActivePosition(symbolOrLotId: string): Promise<boolean> {
-    if (!this.client) return false;
+    this.lastSavedPosHash.delete(symbolOrLotId);
+    this.lastPosWriteMs.delete(symbolOrLotId);
+    this.pendingPosSaves.delete(symbolOrLotId);
+    if (this.positionsCache) {
+      this.positionsCache.data.delete(symbolOrLotId);
+    }
+    if (!this.client || this.isCircuitOpen()) return false;
     try {
       const { error } = await this.client
         .from("active_positions")
         .delete()
         .eq("symbol", symbolOrLotId);
       if (error) {
-        console.error(`Error eliminando posición ${symbolOrLotId} en Supabase:`, error.message);
+        if (!this.tripCircuitIfQuotaError(error)) {
+          console.error(`Error eliminando posición ${symbolOrLotId} en Supabase:`, error.message);
+        }
         return false;
       }
       return true;
     } catch (err: any) {
-      console.error(`Excepción en deleteActivePosition (${symbolOrLotId}):`, err.message);
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error(`Excepción en deleteActivePosition (${symbolOrLotId}):`, err.message);
+      }
       return false;
     }
   }
@@ -268,7 +426,11 @@ export class SupabaseDbService {
 
   // --- HISTORIAL DE TRADES CERRADOS (Reemplazo de .closed-trades.json) ---
   async recordClosedTrade(trade: any): Promise<boolean> {
-    if (!this.client) return false;
+    if (this.closedTradesCache) {
+      this.closedTradesCache.data = [trade, ...this.closedTradesCache.data].slice(0, this.closedTradesCache.limit);
+      this.closedTradesCache.ts = Date.now();
+    }
+    if (!this.client || this.isCircuitOpen()) return false;
     try {
       const row = {
         symbol: trade.symbol,
@@ -291,18 +453,32 @@ export class SupabaseDbService {
         .insert(row);
 
       if (error) {
-        console.error("Error registrando closed_trade en Supabase:", error.message);
+        if (!this.tripCircuitIfQuotaError(error)) {
+          console.error("Error registrando closed_trade en Supabase:", error.message);
+        }
         return false;
       }
       return true;
     } catch (err: any) {
-      console.error("Excepción en recordClosedTrade:", err.message);
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error("Excepción en recordClosedTrade:", err.message);
+      }
       return false;
     }
   }
 
-  async loadClosedTrades(limit: number = 100): Promise<any[]> {
-    if (!this.client) return [];
+  async loadClosedTrades(limit: number = 100, forceRefresh = false): Promise<any[]> {
+    if (
+      !forceRefresh &&
+      this.closedTradesCache &&
+      this.closedTradesCache.limit >= limit &&
+      Date.now() - this.closedTradesCache.ts < this.CLOSED_TRADES_TTL_MS
+    ) {
+      return this.closedTradesCache.data.slice(0, limit);
+    }
+    if (!this.client || this.isCircuitOpen()) {
+      return this.closedTradesCache ? this.closedTradesCache.data.slice(0, limit) : [];
+    }
     try {
       const { data, error } = await this.client
         .from("closed_trades")
@@ -311,11 +487,13 @@ export class SupabaseDbService {
         .limit(limit);
 
       if (error) {
-        console.error("Error cargando closed_trades desde Supabase:", error.message);
-        return [];
+        if (!this.tripCircuitIfQuotaError(error)) {
+          console.error("Error cargando closed_trades desde Supabase:", error.message);
+        }
+        return this.closedTradesCache ? this.closedTradesCache.data.slice(0, limit) : [];
       }
 
-      return (data || [])
+      const parsed = (data || [])
         .filter((row) => row.order_id !== 999001 && row.source !== "TEST")
         .map((row) => ({
         symbol: row.symbol,
@@ -332,14 +510,18 @@ export class SupabaseDbService {
         strategy: row.strategy,
         source: row.source
       }));
+      this.closedTradesCache = { data: parsed, ts: Date.now(), limit };
+      return parsed;
     } catch (err: any) {
-      console.error("Excepción en loadClosedTrades:", err.message);
-      return [];
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error("Excepción en loadClosedTrades:", err.message);
+      }
+      return this.closedTradesCache ? this.closedTradesCache.data.slice(0, limit) : [];
     }
   }
 
   async recordFuturesTrade(trade: any): Promise<boolean> {
-    if (!this.client) return false;
+    if (!this.client || this.isCircuitOpen()) return false;
     try {
       const row = {
         symbol: trade.symbol,
@@ -361,26 +543,34 @@ export class SupabaseDbService {
         .insert(row);
 
       if (error) {
-        console.error("Error registrando futures_trade en Supabase:", error.message);
+        if (!this.tripCircuitIfQuotaError(error)) {
+          console.error("Error registrando futures_trade en Supabase:", error.message);
+        }
         return false;
       }
       return true;
     } catch (err: any) {
-      console.error("Excepción en recordFuturesTrade:", err.message);
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error("Excepción en recordFuturesTrade:", err.message);
+      }
       return false;
     }
   }
 
   // --- PERSISTENCIA CLOUD DEL SIMULADOR DE SCALPING FUTUROS (Sobrevive reinicios/redeploys) ---
   async loadFuturesSimSnapshot(): Promise<{ state: any; positions: any[]; trades: any[] } | null> {
-    if (!this.client) return null;
+    if (!this.client || this.isCircuitOpen()) return null;
     try {
       const { data, error } = await this.client
         .from("strategy_controls")
         .select("strategy_settings")
         .eq("id", "futures_sim_state")
         .maybeSingle();
-      if (error || !data || !data.strategy_settings) return null;
+      if (error) {
+        this.tripCircuitIfQuotaError(error);
+        return null;
+      }
+      if (!data || !data.strategy_settings) return null;
       const snap = data.strategy_settings;
       if (!snap || typeof snap !== "object" || !snap.state) return null;
       return {
@@ -389,13 +579,39 @@ export class SupabaseDbService {
         trades: Array.isArray(snap.trades) ? snap.trades : []
       };
     } catch (err: any) {
-      console.error("Error cargando futures_sim_state desde Supabase:", err.message);
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error("Error cargando futures_sim_state desde Supabase:", err.message);
+      }
       return null;
     }
   }
 
-  async saveFuturesSimSnapshot(snapshot: { state: any; positions: any[]; trades: any[] }): Promise<boolean> {
-    if (!this.client) return false;
+  async saveFuturesSimSnapshot(snapshot: { state: any; positions: any[]; trades: any[] }, opts?: { immediate?: boolean }): Promise<boolean> {
+    if (!this.client || this.isCircuitOpen()) return false;
+    const trimmedTrades = (snapshot.trades || []).slice(-100);
+    const hash = JSON.stringify({
+      state: snapshot.state,
+      positions: snapshot.positions || [],
+      tradesCount: trimmedTrades.length,
+      lastTradeId: trimmedTrades[trimmedTrades.length - 1]?.id || null
+    });
+    if (hash === this.lastSavedFuturesSimHash) return true;
+
+    const now = Date.now();
+    if (!opts?.immediate && now - this.lastFuturesSimWriteMs < this.FUTURES_SIM_WRITE_MIN_INTERVAL_MS) {
+      this.pendingFuturesSimSnap = snapshot;
+      if (!this.pendingFuturesSimTimer) {
+        const waitMs = Math.max(1000, this.FUTURES_SIM_WRITE_MIN_INTERVAL_MS - (now - this.lastFuturesSimWriteMs));
+        this.pendingFuturesSimTimer = setTimeout(() => {
+          this.pendingFuturesSimTimer = null;
+          const pending = this.pendingFuturesSimSnap;
+          this.pendingFuturesSimSnap = null;
+          if (pending) this.saveFuturesSimSnapshot(pending, { immediate: true }).catch(() => {});
+        }, waitMs);
+      }
+      return true;
+    }
+
     try {
       const record = {
         id: "futures_sim_state",
@@ -405,7 +621,7 @@ export class SupabaseDbService {
         strategy_settings: {
           state: snapshot.state,
           positions: snapshot.positions || [],
-          trades: (snapshot.trades || []).slice(-100),
+          trades: trimmedTrades,
           updatedAt: Date.now()
         },
         suggestions: [],
@@ -417,16 +633,22 @@ export class SupabaseDbService {
         cash_reserve_pct: 25.0,
         updated_at: new Date().toISOString()
       };
+      this.lastFuturesSimWriteMs = Date.now();
       const { error } = await this.client
         .from("strategy_controls")
         .upsert(record, { onConflict: "id" });
       if (error) {
-        console.error("Error guardando futures_sim_state en Supabase:", error.message);
+        if (!this.tripCircuitIfQuotaError(error)) {
+          console.error("Error guardando futures_sim_state en Supabase:", error.message);
+        }
         return false;
       }
+      this.lastSavedFuturesSimHash = hash;
       return true;
     } catch (err: any) {
-      console.error("Excepción en saveFuturesSimSnapshot:", err.message);
+      if (!this.tripCircuitIfQuotaError(err)) {
+        console.error("Excepción en saveFuturesSimSnapshot:", err.message);
+      }
       return false;
     }
   }

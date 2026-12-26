@@ -1682,25 +1682,7 @@ export class TrailingMasterBot {
     }
     async loadStrategyControls() {
         try {
-            // 1. FUENTE PRIMARIA: SUPABASE CLOUD DB
-            if (supabaseDb.isAvailable()) {
-                const dbCtrl = await supabaseDb.loadStrategyControls();
-                if (dbCtrl && dbCtrl.strategies) {
-                    this.controls = dbCtrl;
-                    if (this.controls.maxPositions === undefined)
-                        this.controls.maxPositions = 4;
-                    if (this.controls.wideGapLotSize === undefined)
-                        this.controls.wideGapLotSize = 100;
-                    if (!this.controls.coreWatchlist)
-                        this.controls.coreWatchlist = dbCtrl.coreWatchlist || CORE_WATCHLIST;
-                    if (!this.controls.memeWatchlist)
-                        this.controls.memeWatchlist = dbCtrl.memeWatchlist || MEME_WATCHLIST;
-                    this.autoPilot = this.controls.autoPilot !== false;
-                    console.log("☁️ [SUPABASE CLOUD] Controles y estrategia leídos desde Supabase DB.");
-                    return;
-                }
-            }
-            // 2. Respaldo local de emergencia
+            // 1. Lectura local instantánea (0 egress; el dashboard guarda en disco al instante y syncFromSupabase() hidrata al arrancar)
             const file = path.resolve(process.cwd(), ".strategy-controls.json");
             if (fs.existsSync(file)) {
                 this.controls = JSON.parse(fs.readFileSync(file, "utf-8"));
@@ -1723,6 +1705,10 @@ export class TrailingMasterBot {
                     this.controls.cashReservePct = 25;
                 if (this.controls.maxPerCoinPct === undefined)
                     this.controls.maxPerCoinPct = 30;
+                if (!this.controls.coreWatchlist)
+                    this.controls.coreWatchlist = this.controls.strategySettings?.coreWatchlist || CORE_WATCHLIST;
+                if (!this.controls.memeWatchlist)
+                    this.controls.memeWatchlist = this.controls.strategySettings?.memeWatchlist || MEME_WATCHLIST;
                 if (!this.controls.strategySettings) {
                     this.controls.strategySettings = {
                         trailing_rebound: { timeframe: "1h", stopLossEnabled: false, stopLossPct: 4.0 },
@@ -1752,7 +1738,29 @@ export class TrailingMasterBot {
                         ? { trailing_rebound: 50, smart_dca: 30, micro_grid: 0, cazador_weekend: baseW }
                         : { trailing_rebound: 50 + baseW, smart_dca: 30, micro_grid: 0, cazador_weekend: 0 };
                 }
-                this.autoPilot = this.controls.autoPilot;
+                this.autoPilot = this.controls.autoPilot !== false;
+                return;
+            }
+            // 2. Fallback a Supabase si aún no existe el archivo local
+            if (supabaseDb.isAvailable()) {
+                const dbCtrl = await supabaseDb.loadStrategyControls();
+                if (dbCtrl && dbCtrl.strategies) {
+                    this.controls = dbCtrl;
+                    if (this.controls.maxPositions === undefined)
+                        this.controls.maxPositions = 4;
+                    if (this.controls.wideGapLotSize === undefined)
+                        this.controls.wideGapLotSize = 100;
+                    if (!this.controls.coreWatchlist)
+                        this.controls.coreWatchlist = dbCtrl.coreWatchlist || CORE_WATCHLIST;
+                    if (!this.controls.memeWatchlist)
+                        this.controls.memeWatchlist = dbCtrl.memeWatchlist || MEME_WATCHLIST;
+                    this.autoPilot = this.controls.autoPilot !== false;
+                    try {
+                        fs.writeFileSync(file, JSON.stringify(this.controls, null, 2));
+                    }
+                    catch { }
+                    console.log("☁️ [SUPABASE CLOUD] Controles y estrategia leídos desde Supabase DB.");
+                }
             }
         }
         catch (e) {
@@ -3328,22 +3336,27 @@ export class TrailingMasterBot {
             console.error("Error cargando trailing buys:", e.message);
         }
     }
+    lastCloudPosCleanupMs = 0;
     async saveTrailingPositions() {
         try {
             const data = Array.from(this.activeTrailingPositions.entries());
             fs.writeFileSync(path.resolve(process.cwd(), ".trailing-positions.json"), JSON.stringify(data, null, 2));
-            // Sincronización bidireccional en la nube Supabase
+            // Sincronización optimizada en la nube Supabase (con deduplicación y throttle 60s en supabaseDb)
             if (supabaseDb.isAvailable()) {
                 const currentKeys = new Set(this.activeTrailingPositions.keys());
                 for (const [key, pos] of this.activeTrailingPositions.entries()) {
                     await supabaseDb.saveActivePosition({ ...pos, lotId: key });
                 }
-                // Limpiar posiciones en la nube que ya fueron vendidas o retiradas
-                const dbMap = await supabaseDb.loadActivePositions();
-                for (const dbKey of dbMap.keys()) {
-                    if (!currentKeys.has(dbKey)) {
-                        await supabaseDb.deleteActivePosition(dbKey);
-                        console.log(`🧹 [SUPABASE CLEANUP] Posición ${dbKey} retirada de la nube (ya vendida).`);
+                // Limpiar posiciones huérfanas en la nube como máximo cada 15 min (las ventas ya llaman deleteActivePosition)
+                const now = Date.now();
+                if (now - this.lastCloudPosCleanupMs >= 15 * 60 * 1000) {
+                    this.lastCloudPosCleanupMs = now;
+                    const dbMap = await supabaseDb.loadActivePositions();
+                    for (const dbKey of dbMap.keys()) {
+                        if (!currentKeys.has(dbKey)) {
+                            await supabaseDb.deleteActivePosition(dbKey);
+                            console.log(`🧹 [SUPABASE CLEANUP] Posición ${dbKey} retirada de la nube (ya vendida).`);
+                        }
                     }
                 }
             }
@@ -7789,15 +7802,6 @@ export class TrailingMasterBot {
         }
     }
     async runCycle() {
-        // Sincronizar periódicamente controles desde Supabase
-        if (Date.now() % 35000 < 7500) {
-            try {
-                const freshCtrl = await supabaseDb.loadStrategyControls();
-                if (freshCtrl)
-                    this.controls = freshCtrl;
-            }
-            catch (e) { }
-        }
         if (this.isProcessing)
             return;
         this.isProcessing = true;
@@ -8265,6 +8269,10 @@ export class TrailingMasterBot {
             if (dbCtrl && dbCtrl.strategies) {
                 this.controls = dbCtrl;
                 this.autoPilot = this.controls.autoPilot !== false;
+                try {
+                    fs.writeFileSync(path.resolve(process.cwd(), ".strategy-controls.json"), JSON.stringify(this.controls, null, 2));
+                }
+                catch { }
                 console.log(`☁️ [SUPABASE DB] Controles cargados exitosamente desde la nube.`);
                 console.log(`🎯 [SUPABASE DB] Meta de Deuda: ${(this.controls.recoveryTracker?.targetUsdt || 100).toFixed(2)} USDT | Recuperado: +${(this.controls.recoveryTracker?.recoveredUsdt || 0).toFixed(2)} USDT`);
                 console.log(`🛡️ [SUPABASE DB] Stop-Loss Spot: ${this.controls.stopLossEnabled ? "Activo" : "DESACTIVADO (Blindaje Seguro)"}`);
@@ -8283,6 +8291,10 @@ export class TrailingMasterBot {
             const dbPos = await supabaseDb.loadActivePositions();
             if (dbPos && dbPos.size > 0) {
                 this.activeTrailingPositions = this.mergePositionsPreservingState(dbPos);
+                try {
+                    fs.writeFileSync(path.resolve(process.cwd(), ".trailing-positions.json"), JSON.stringify(Array.from(this.activeTrailingPositions.entries()), null, 2));
+                }
+                catch { }
                 console.log(`☁️ [SUPABASE DB] ${this.activeTrailingPositions.size} posiciones activas cargadas desde la nube.`);
                 for (const [sym, p] of this.activeTrailingPositions.entries()) {
                     console.log(`   • ${sym}: ${p.qty} unidades compradas a ${p.buyPrice} (Invertido: ${p.investedUsdt.toFixed(2)} USDT)`);

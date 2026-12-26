@@ -154,6 +154,11 @@ export class DashboardServer {
         return null;
     }
     async loadControls() {
+        // 1. Lectura local instantánea (0 egress; dashboard y bot comparten el mismo servidor)
+        const localCtrl = this.readControlsJson();
+        if (localCtrl && localCtrl.strategies)
+            return localCtrl;
+        // 2. Fallback a Supabase (con caché de 5 min en RAM) si el archivo local aún no existe
         if (supabaseDb.isAvailable()) {
             try {
                 const dbCtrl = await supabaseDb.loadStrategyControls();
@@ -169,9 +174,6 @@ export class DashboardServer {
                 console.error("Error cargando strategy_controls desde Supabase en dashboard:", err.message);
             }
         }
-        const ctrl = this.readControlsJson();
-        if (ctrl)
-            return ctrl;
         return {
             strategies: {
                 trailing_rebound: true,
@@ -204,7 +206,7 @@ export class DashboardServer {
         catch { }
         if (supabaseDb.isAvailable()) {
             try {
-                await supabaseDb.saveStrategyControls(controls);
+                await supabaseDb.saveStrategyControls(controls, { immediate: true });
             }
             catch (err) {
                 console.error("Error sincronizando strategy_controls en Supabase desde dashboard:", err.message);
@@ -1652,6 +1654,76 @@ export class DashboardServer {
             customMinGainPct: opts.customMinGainPct,
         });
     }
+    lastClosedTradesCloudSyncMs = 0;
+    applyControlsToDashboardCache(controls) {
+        if (!controls)
+            return;
+        if (controls.recoveryTracker) {
+            this.cachedRecoveryTracker = controls.recoveryTracker;
+        }
+        if (controls.strategySettings?.crisisRecovery) {
+            this.cachedCrisisRecovery = controls.strategySettings.crisisRecovery;
+        }
+        if (controls.strategySettings?.macroNewsState) {
+            this.cachedMacroNewsState = controls.strategySettings.macroNewsState;
+        }
+        if (controls.strategySettings) {
+            if (Array.isArray(controls.strategySettings.disabledBuySymbols)) {
+                this.cachedDisabledBuySymbols = controls.strategySettings.disabledBuySymbols;
+            }
+            if (typeof controls.strategySettings.maxSpotBuyUsdt === "number" &&
+                controls.strategySettings.maxSpotBuyUsdt >= 12) {
+                this.cachedMaxSpotBuyUsdt = controls.strategySettings.maxSpotBuyUsdt;
+            }
+            if (controls.strategySettings.shadowCaptures &&
+                typeof controls.strategySettings.shadowCaptures === "object") {
+                this.cachedShadowCaptures = controls.strategySettings.shadowCaptures;
+            }
+            else {
+                this.cachedShadowCaptures = {};
+            }
+            if (controls.strategySettings.lossRecoveryMemory &&
+                typeof controls.strategySettings.lossRecoveryMemory === "object") {
+                this.cachedLossRecoveryMemory = controls.strategySettings.lossRecoveryMemory;
+            }
+            else {
+                this.cachedLossRecoveryMemory = {};
+            }
+            const coreW = Array.isArray(controls.coreWatchlist || controls.strategySettings.coreWatchlist)
+                ? controls.coreWatchlist || controls.strategySettings.coreWatchlist
+                : [
+                    "BTCUSDT",
+                    "ETHUSDT",
+                    "SOLUSDT",
+                    "BNBUSDT",
+                    "XRPUSDT",
+                    "AVAXUSDT",
+                    "NEARUSDT",
+                    "SUIUSDT",
+                ];
+            const memeW = Array.isArray(controls.memeWatchlist || controls.strategySettings.memeWatchlist)
+                ? controls.memeWatchlist || controls.strategySettings.memeWatchlist
+                : ["PEPEUSDT", "DOGEUSDT"];
+            this.cachedWatchlistSymbols = Array.from(new Set([...coreW, ...memeW]));
+        }
+    }
+    async refreshLocalMirror() {
+        try {
+            const localPos = this.readJson(".trailing-positions.json");
+            if (Array.isArray(localPos) && localPos.length > 0) {
+                this.cachedPositions = localPos;
+            }
+            const localCtrl = this.readControlsJson();
+            if (localCtrl) {
+                this.applyControlsToDashboardCache(localCtrl);
+            }
+            const localTrades = this.readJson(".closed-trades.json");
+            if (Array.isArray(localTrades) && localTrades.length > this.cachedDbTrades.length) {
+                this.cachedDbTrades = localTrades.slice(0, 100);
+            }
+        }
+        catch { }
+    }
     async refreshCloudData() {
         if (!supabaseDb.isAvailable())
             return;
@@ -1684,62 +1756,17 @@ export class DashboardServer {
                 ]);
             }
             const controls = await supabaseDb.loadStrategyControls();
-            if (controls && controls.recoveryTracker) {
-                this.cachedRecoveryTracker = controls.recoveryTracker;
+            if (controls) {
+                this.applyControlsToDashboardCache(controls);
             }
-            if (controls &&
-                controls.strategySettings &&
-                controls.strategySettings.crisisRecovery) {
-                this.cachedCrisisRecovery = controls.strategySettings.crisisRecovery;
-            }
-            if (controls &&
-                controls.strategySettings &&
-                controls.strategySettings.macroNewsState) {
-                this.cachedMacroNewsState = controls.strategySettings.macroNewsState;
-            }
-            if (controls && controls.strategySettings) {
-                if (Array.isArray(controls.strategySettings.disabledBuySymbols)) {
-                    this.cachedDisabledBuySymbols =
-                        controls.strategySettings.disabledBuySymbols;
+            // Cargar historial cerrado desde Supabase solo al arrancar o cada 30 min (evita 1.7M filas/día de egress)
+            const now = Date.now();
+            if (this.cachedDbTrades.length === 0 || now - this.lastClosedTradesCloudSyncMs >= 30 * 60 * 1000) {
+                const closed = await supabaseDb.loadClosedTrades(100);
+                if (closed && closed.length > 0) {
+                    this.cachedDbTrades = closed;
+                    this.lastClosedTradesCloudSyncMs = now;
                 }
-                if (typeof controls.strategySettings.maxSpotBuyUsdt === "number" &&
-                    controls.strategySettings.maxSpotBuyUsdt >= 12) {
-                    this.cachedMaxSpotBuyUsdt = controls.strategySettings.maxSpotBuyUsdt;
-                }
-                if (controls.strategySettings.shadowCaptures &&
-                    typeof controls.strategySettings.shadowCaptures === "object") {
-                    this.cachedShadowCaptures = controls.strategySettings.shadowCaptures;
-                }
-                else {
-                    this.cachedShadowCaptures = {};
-                }
-                if (controls.strategySettings.lossRecoveryMemory &&
-                    typeof controls.strategySettings.lossRecoveryMemory === "object") {
-                    this.cachedLossRecoveryMemory = controls.strategySettings.lossRecoveryMemory;
-                }
-                else {
-                    this.cachedLossRecoveryMemory = {};
-                }
-                const coreW = Array.isArray(controls.coreWatchlist || controls.strategySettings.coreWatchlist)
-                    ? controls.coreWatchlist || controls.strategySettings.coreWatchlist
-                    : [
-                        "BTCUSDT",
-                        "ETHUSDT",
-                        "SOLUSDT",
-                        "BNBUSDT",
-                        "XRPUSDT",
-                        "AVAXUSDT",
-                        "NEARUSDT",
-                        "SUIUSDT",
-                    ];
-                const memeW = Array.isArray(controls.memeWatchlist || controls.strategySettings.memeWatchlist)
-                    ? controls.memeWatchlist || controls.strategySettings.memeWatchlist
-                    : ["PEPEUSDT", "DOGEUSDT"];
-                this.cachedWatchlistSymbols = Array.from(new Set([...coreW, ...memeW]));
-            }
-            const closed = await supabaseDb.loadClosedTrades(100);
-            if (closed && closed.length > 0) {
-                this.cachedDbTrades = closed;
             }
         }
         catch (e) {
@@ -2092,7 +2119,8 @@ export class DashboardServer {
             run();
             this.timers.push(setInterval(run, ms));
         };
-        every("cloudData", 5000, () => this.refreshCloudData());
+        every("localMirror", 5000, () => this.refreshLocalMirror());
+        every("cloudData", 10 * 60 * 1000, () => this.refreshCloudData());
         every("prices", 2000, () => this.refreshPrices());
         every("hunting", 3000, () => this.refreshHuntingTelemetry());
         every("simScalpExitManager", 3000, () => this.manageSimScalpExits());
