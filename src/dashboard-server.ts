@@ -1990,9 +1990,12 @@ export class DashboardServer {
 
   public async refreshLocalMirror(): Promise<void> {
     try {
-      const localPos = this.readJson(".trailing-positions.json");
-      if (Array.isArray(localPos) && localPos.length > 0) {
-        this.cachedPositions = localPos;
+      const localPosPath = path.resolve(process.cwd(), ".trailing-positions.json");
+      if (fs.existsSync(localPosPath)) {
+        const localPos = this.readJson(".trailing-positions.json");
+        if (Array.isArray(localPos)) {
+          this.cachedPositions = localPos;
+        }
       }
       const localCtrl = this.readControlsJson();
       if (localCtrl) {
