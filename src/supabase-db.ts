@@ -14,7 +14,7 @@ try {
   if (fs.existsSync(f)) dotenv.config({ path: f });
 } catch {}
 
-const SUPABASE_URL = process.env.SUPABASE_URL || "https://wfpcvuzzopjfgdtdhobp.supabase.co";
+const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || "";
 
 export const DEFAULT_CORE_WATCHLIST = ["ETHUSDT", "SOLUSDT", "AVAXUSDT", "BTCUSDT", "BNBUSDT", "XRPUSDT"];
@@ -60,7 +60,7 @@ export class SupabaseDbService {
   }
 
   private init() {
-    const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "https://wfpcvuzzopjfgdtdhobp.supabase.co";
+    const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "";
     const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 
     if (url && key) {
